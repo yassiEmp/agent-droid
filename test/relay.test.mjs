@@ -198,7 +198,7 @@ test("link mode: a read in flight survives the phone reconnecting (CI doctor rac
 test("link mode: snapshot waits out a half-built screen (text, no clickables yet)", async (t) => {
   const relay = await startRelay({ port: 0, host: "127.0.0.1", token: TOKEN, log: () => {} });
   t.after(() => relay.close());
-  const settling = XML.replace(/clickable="true"/g, 'clickable="false"');
+  const settling = `<hierarchy rotation="0"><node index="0" text="Network &amp; internet" class="android.widget.TextView" package="com.android.settings" content-desc="" clickable="false" scrollable="false" bounds="[60,290][250,320]" /></hierarchy>`;
   let dumps = 0;
   const ws = new WebSocket(`ws://127.0.0.1:${relay.port}/link?token=${TOKEN}&name=s10`);
   await new Promise((r) => (ws.onopen = r));
