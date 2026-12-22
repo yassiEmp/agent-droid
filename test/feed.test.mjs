@@ -80,3 +80,11 @@ test("jev: expect near checks the anchored post, not another one", async () => {
   const r2 = await runPlan(call, [{ tap: "Bookmark", near: "free astra 6.2", expect: { text: "Undo Like", near: "free astra 6.2", timeoutMs: 300 } }], { screenOnFail: false });
   assert.equal(r2.ok, false, "must not accept the other post's Undo Like");
 });
+
+test("Instagram's comment box (AutoCompleteTextView) counts as a text field", async () => {
+  const { isEditClass } = await import("../cli/jev-core.mjs");
+  assert.equal(isEditClass("android.widget.AutoCompleteTextView"), true);
+  assert.equal(isEditClass("android.widget.MultiAutoCompleteTextView"), true);
+  assert.equal(isEditClass("android.widget.EditText"), true);
+  assert.equal(isEditClass("android.widget.TextView"), false);
+});

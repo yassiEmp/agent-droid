@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { isEditClass } from "./jev-core.mjs";
 
 const VENDOR = join(dirname(fileURLToPath(import.meta.url)), "vendor");
 const DUMPER_APP = join(VENDOR, "droid-dumper-app.apk");
@@ -218,12 +219,12 @@ function isInteractive(n) {
     n.clickable === "true" ||
     n["long-clickable"] === "true" ||
     n.scrollable === "true" ||
-    (n.class || "").includes("EditText")
+    isEditClass(n.class)
   );
 }
 
 function label(n) {
-  if ((n.class || "").includes("EditText")) return "input";
+  if (isEditClass(n.class)) return "input";
   if (n.scrollable === "true") return "scroll";
   if (n.checkable === "true") return "toggle";
   return "button";
@@ -378,7 +379,7 @@ export function matchLive(all, refObj) {
       (n.class || "") === sig.class &&
       (n["content-desc"] || "").trim() === sig.desc &&
       // EditText text mutates as you type — match those on desc+class only.
-      (sig.class.includes("EditText") || (n.text || "").trim() === sig.text),
+      (isEditClass(sig.class) || (n.text || "").trim() === sig.text),
   );
   if (candidates.length === 0) return { cx: refObj.cx, cy: refObj.cy, stale: true };
   // If several match, pick the one closest to where it was.
