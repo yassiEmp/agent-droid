@@ -195,6 +195,27 @@ test("link mode: a read in flight survives the phone reconnecting (CI doctor rac
   assert.equal(r.stdout.trim(), "com.example/.LoginActivity");
 });
 
+test("link mode: snapshot waits out a half-built screen (text, no clickables yet)", async (t) => {
+  const relay = await startRelay({ port: 0, host: "127.0.0.1", token: TOKEN, log: () => {} });
+  t.after(() => relay.close());
+  const settling = XML.replace(/clickable="true"/g, 'clickable="false"');
+  let dumps = 0;
+  const ws = new WebSocket(`ws://127.0.0.1:${relay.port}/link?token=${TOKEN}&name=s10`);
+  await new Promise((r) => (ws.onopen = r));
+  ws.send(JSON.stringify({ type: "hello", name: "s10" }));
+  ws.onmessage = (ev) => {
+    const { id, method } = JSON.parse(ev.data);
+    const result = method === "dump" ? (++dumps === 1 ? settling : XML) : true;
+    ws.send(JSON.stringify({ id, ok: true, result }));
+  };
+  t.after(() => ws.close());
+  await new Promise((r) => setTimeout(r, 100));
+  const r = await cli(relay.port, "snapshot");
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /@e1/);
+  assert.equal(dumps, 2);
+});
+
 test("link mode: wrong token can't connect a phone", async (t) => {
   const relay = await startRelay({ port: 0, host: "127.0.0.1", token: TOKEN, log: () => {} });
   t.after(() => relay.close());

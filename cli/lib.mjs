@@ -257,7 +257,18 @@ export async function snapshot(serial) {
       xml = await dumpXml(serial);
     } else throw e;
   }
-  return refsFromXml(serial, xml);
+  // Right after an app opens, its window can already show text while the
+  // rows aren't marked clickable yet (the accessibility tree is still being
+  // filled in). A dump taken in that gap has text but zero interactive
+  // elements. Give the screen a moment to settle and read again.
+  let refs = refsFromXml(serial, xml);
+  for (let i = 0; i < 4 && refs.length === 0 && /\stext="[^"]+"/.test(xml); i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    xml = await dumpXml(serial);
+    refs = refsFromXml(serial, xml);
+  }
+  if (refs.length === 0 && process.env.AGENT_DROID_DEBUG_XML) writeFileSync(process.env.AGENT_DROID_DEBUG_XML, xml);
+  return refs;
 }
 
 // Pure: hierarchy XML → ref list (+ writes the per-device ref cache).
