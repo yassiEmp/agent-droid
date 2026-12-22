@@ -308,9 +308,30 @@ export async function resolveByText(serial, query) {
   if (matches.length === 0) {
     throw new Error(`No element matching "${query}". Run \`droid snapshot\` to see what's on screen.`);
   }
-  matches.sort((a, b) => (a.name || "").length - (b.name || "").length);
+  m0Sort(matches, q);
   const m = matches[0];
   return { cx: m.cx, cy: m.cy, stale: false, ref: m.ref, name: m.name };
+}
+
+// Rank text matches so a tap lands on the element itself, not on a container
+// that only inherited the name from its first child. A scroll list named after
+// its first row ("Network & internet") would otherwise tie with the real row,
+// and tapping the list's centre hits whatever row sits in the middle (that was
+// the flaky e2e failure on master). Order: real buttons/inputs before scroll
+// containers; exact before partial; own text/desc before inherited names;
+// then the shortest name.
+export function m0Sort(matches, query) {
+  const own = (r) => !!(r.sig && (r.sig.text || r.sig.desc));
+  const q = String(query || "").toLowerCase();
+  const exact = (r) => (r.name || "").toLowerCase() === q;
+  matches.sort(
+    (a, b) =>
+      (a.type === "scroll") - (b.type === "scroll") ||
+      exact(b) - exact(a) ||
+      own(b) - own(a) ||
+      (a.name || "").length - (b.name || "").length,
+  );
+  return matches;
 }
 
 // Re-dump and re-find the ref's node by identity; return its CURRENT center.
@@ -405,9 +426,18 @@ export async function currentFocus(serial) {
   return m ? m[1] : "unknown";
 }
 
-export async function screenshot(serial, file) {
+// Fast screenshots: a .jpg/.jpeg file name asks the phone for a small JPEG
+// (720 px wide, ~120 KB) instead of a full-size PNG (~1 MB): about 5x faster
+// over the relay and plenty for a model to read. .png keeps full quality.
+export function shotParams(file, { width, quality } = {}) {
+  const jpeg = /\.jpe?g$/i.test(String(file));
+  if (!jpeg) return { format: "png", ...(width ? { maxWidth: width } : {}) };
+  return { format: "jpeg", maxWidth: width || 720, quality: quality || 70 };
+}
+
+export async function screenshot(serial, file, opts = {}) {
   if (LINK) {
-    const r = await LINK.call(serial, "screenshot", { format: "png" });
+    const r = await LINK.call(serial, "screenshot", shotParams(file, opts));
     writeFileSync(file, Buffer.from(r.data, "base64"));
     return file;
   }
@@ -469,6 +499,29 @@ export async function wake(serial) {
 }
 
 // Device facts (model, Android version, screen size, battery) for `doctor`.
+// Jev: run a plan (see jev-core.mjs). Link mode runs it on the relay, next to
+// the phone; adb modes run it here with the same engine.
+export async function runJev(serial, steps, opts = {}) {
+  if (LINK) return LINK.batch(serial, steps, opts);
+  const { runPlan } = await import("./jev-core.mjs");
+  const call = async (m, p = {}) => {
+    switch (m) {
+      case "dump": return { ok: true, result: await dumpXml(serial) };
+      case "tap": await tap(serial, { cx: p.x, cy: p.y }); break;
+      case "press": adbRaw(serial, ["shell", "input", "swipe", String(p.x), String(p.y), String(p.x), String(p.y), String(p.ms || 700)]); break;
+      case "type": await typeText(serial, p.text); break;
+      case "key": await key(serial, p.name); break;
+      case "swipe": await swipe(serial, p.dir); break;
+      case "open": await openTarget(serial, p.target); break;
+      case "wake": await wake(serial); break;
+      case "current": return { ok: true, result: await currentFocus(serial) };
+      default: throw new Error(`unknown step method ${m}`);
+    }
+    return { ok: true, result: null };
+  };
+  return runPlan(call, steps, opts);
+}
+
 export async function deviceInfo(serial) {
   if (LINK) return LINK.call(serial, "info");
   const prop = (k) => adbRaw(serial, ["shell", "getprop", k]).trim();

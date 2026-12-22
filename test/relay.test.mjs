@@ -130,6 +130,29 @@ test("link mode: relay + fake phone + real CLI", async (t) => {
   assert.notEqual(r.code, 0);
   assert.match(r.stderr, /"pixel" is not connected/);
 
+  // Fast mode: one action + its check in one round trip through /batch.
+  calls.length = 0;
+  r = await cli(relay.port, "act", "tap", "Sign In", "--expect", "Sign In", "--json");
+  assert.equal(r.code, 0, r.stderr);
+  const act = JSON.parse(r.stdout);
+  assert.equal(act.ok, true);
+  assert.deepEqual(calls.find((c) => c.method === "tap").params, { x: 720, y: 2612 });
+
+  // Jev: a plan that hits a surprise stops and returns the screen (exit 2).
+  r = await cli(relay.port, "act", "key", "BACK", "--expect", "Inbox", "--timeout", "300", "--json");
+  assert.equal(r.code, 2);
+  const miss = JSON.parse(r.stdout);
+  assert.equal(miss.ok, false);
+  assert.ok(miss.screen.refs.length > 0);
+
+  // Fast screenshot: a .jpg name asks the phone for a small JPEG.
+  calls.length = 0;
+  const jpg = join(tmpdir(), `droid-link-test-${process.pid}.jpg`);
+  r = await cli(relay.port, "screenshot", jpg);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(calls.at(-1).params, { format: "jpeg", maxWidth: 720, quality: 70 });
+  rmSync(jpg);
+
   // Setup page needs the token and hands back a working deep link.
   const page = await fetch(`http://127.0.0.1:${relay.port}/setup?token=${TOKEN}`);
   assert.equal(page.status, 200);
