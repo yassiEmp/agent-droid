@@ -110,7 +110,7 @@ agent-droid jev plan.json
 # fast screenshot: a .jpg name gives a ~120 KB JPEG instead of a ~1 MB PNG
 agent-droid screenshot screen.jpg
 
-# MCP server (tools: devices, snapshot, act, jev, screenshot)
+# MCP server (tools: devices, snapshot, read, act, jev, screenshot)
 agent-droid mcp
 ```
 
@@ -119,6 +119,49 @@ one relay→phone hop. Measured on a Galaxy S10+ over Wi-Fi in France, Cloudflar
 relay pinned to `weur`: a key press ~50–60 ms, a screen read ~180 ms, a 540 px
 JPEG screenshot ~0.4–0.5 s, a 5-step open-browser-and-scroll plan with checks ~2 s.
 
+## Reading and acting in social feeds
+
+Feeds are the hard case for phone agents: post text isn't tappable (so a
+snapshot of refs doesn't show it), every post has its own "Like", and a fast
+swipe flings the list several screens away. Four tools cover it:
+
+- **`read`**: every visible text and icon label in reading order, with
+  coordinates. The model reads posts without a screenshot.
+- **`scroll down|up [amount]`**: a slow drag down the left edge that moves about
+  `amount` of the screen and stops, with no fling, so the next `read` picks up
+  where the last one ended. `scrollTo` scrolls until a text appears.
+- **`near`**: `tap "Like" --near "post text"` takes the "Like" under that post.
+  If that post's button is still off screen it fails instead of tapping the
+  post above it.
+- **`expect` with `near`**: `{"text": "Undo Like", "near": "post text"}` checks
+  the like landed on *that* post, not on another one that was already liked.
+
+Recorded on X (Android) on a Galaxy S10+ over the Cloudflare relay:
+
+```bash
+agent-droid open "https://x.com/search?q=SEO%20workflow&f=top"   # search by deep link
+agent-droid read                       # judge the posts on screen
+agent-droid scroll down                # ~1.4–1.8 s, ~1,400 px, no fling
+cat > like-and-reply.json <<'JSON'
+[
+  {"tap": "Like", "near": "Every AI agent runs on 3 layers", "expect": {"text": "Undo Like", "near": "Every AI agent runs on 3 layers"}},
+  {"tap": "Post your reply", "expect": "Reply"},
+  {"type": "A specific, useful reply", "expect": "useful reply"},
+  {"tap": "Reply", "near": "useful reply", "expect": {"text": "Reply sent", "timeoutMs": 8000}}
+]
+JSON
+agent-droid jev like-and-reply.json
+```
+
+Typing goes through accessibility, so a 220-character reply lands in about
+0.2–1.2 s, accents and emoji included. Some screens draw long text outside the
+accessibility tree (X's expanded post and post detail): `read` shows the
+preview there, and `screenshot shot.jpg` shows the rest.
+
+**One driver at a time.** The Cloudflare relay queues plans and actions per
+phone, so two agents never interleave taps; reads don't wait. A caller stuck
+behind another run for more than 30 s gets HTTP 409 "phone busy".
+
 ## Commands
 
 | Command | Purpose |
@@ -126,10 +169,12 @@ JPEG screenshot ~0.4–0.5 s, a 5-step open-browser-and-scroll plan with checks 
 | `doctor` | Devices + foreground app + dumper status. Never throws. |
 | `setup` | One-time per device: install the animation-proof dumper. |
 | `snapshot [query]` | Dump the tree as `@eN` refs; `query` filters by name substring. |
-| `tap <@eN \| "text" \| X Y>` | Tap a ref, a visible-text match, or raw coordinates. |
+| `tap <@eN \| "text" \| X Y>` | Tap a ref, a visible-text match, or raw coordinates. `--near "anchor"` picks one of several same-named targets. |
 | `type <@eN \| "text"> "value"` | Focus the target, **clear it**, then type. |
 | `key <NAME\|code>` | Keyevent: `BACK ENTER TAB HOME DEL SEARCH ESCAPE` or a raw keycode. |
-| `swipe <up\|down\|left\|right>` | Scroll/swipe gesture. |
+| `swipe <up\|down\|left\|right>` | Fast swipe/fling gesture. |
+| `scroll <down\|up> [amount]` | Slow drag, ~`amount` of the screen (default 0.45), no fling. For reading lists and feeds. |
+| `read` | Visible text and icon labels in reading order, with coordinates. |
 | `wait "text" [ms]` | Poll until text appears (default 8000ms). |
 | `current` | Foreground `package/activity`. |
 | `logs [filter] [tail]` | Tail app logcat. `--tag <T>` (default `ReactNativeJS`; `'*'` = all). |

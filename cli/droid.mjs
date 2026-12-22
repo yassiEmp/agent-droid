@@ -36,6 +36,8 @@ import {
   wake,
   deviceInfo,
   runJev,
+  readText,
+  scroll,
 } from "./lib.mjs";
 import { readFileSync } from "node:fs";
 import { parseRemote, makeLink, connectAdb, pairAdb, enableTcpip } from "./remote.mjs";
@@ -55,6 +57,7 @@ function parseArgs(argv) {
   let gone; // --gone: text that must disappear after `act`
   let timeout; // --timeout: ms for --expect/--gone
   let width; // --width: screenshot max width
+  let near; // --near: anchor text that picks one of several same-named targets
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--serial") serial = argv[++i];
     else if (argv[i] === "--remote") remote = argv[++i];
@@ -69,9 +72,10 @@ function parseArgs(argv) {
     else if (argv[i] === "--gone") gone = argv[++i];
     else if (argv[i] === "--timeout") timeout = Number(argv[++i]);
     else if (argv[i] === "--width") width = Number(argv[++i]);
+    else if (argv[i] === "--near") near = argv[++i];
     else args.push(argv[i]);
   }
-  return { serial, tag, json, then, remote, token, port, host, expect, gone, timeout, width, cmd: args[0], rest: args.slice(1) };
+  return { serial, tag, json, then, remote, token, port, host, expect, gone, timeout, width, near, cmd: args[0], rest: args.slice(1) };
 }
 
 const MAX_NAME = 60; // keep snapshot lines token-cheap on busy screens
@@ -127,10 +131,18 @@ COMMANDS
   devices                List devices (link mode: phones connected to the relay).
   setup                  One-time per device: install the animation-proof dumper.
   snapshot [query]       Dump the accessibility tree as @eN refs; [query] filters by name substring.
+  read                   Every visible text and icon label in reading order, with
+                         coordinates: read posts, articles and chats without a
+                         screenshot (snapshot only lists what you can tap).
   tap <@eN | "text" | X Y>   Tap a ref, a visible-text match, or raw coordinates.
+                         --near "anchor": when many share a name (each post's
+                         "Like"), take the one under that anchor text.
   type <@eN | "text"> "value"  Focus the target (ref or text), clear it, then type.
   key <NAME|code>        Keyevent: BACK ENTER TAB HOME DEL SEARCH ESCAPE (or a raw keycode).
-  swipe <up|down|left|right>   Scroll/swipe gesture.
+  swipe <up|down|left|right>   Fast swipe/fling gesture (pages, carousels).
+  scroll <down|up> [amount]    Read a list: a slow drag that moves ~amount of the
+                         screen (default 0.45) and stops, no fling. Use it on
+                         feeds so the next \`read\` continues where you were.
   wait "text" [ms]       Poll the tree until text appears (default 8000ms).
   current                Print foreground package/activity.
   logs [filter] [tail]   Tail app logcat (default tag ReactNativeJS; --tag <T> or --tag '*').
@@ -149,8 +161,11 @@ FAST MODE + JEV ("the LLM reasons, Jev acts quick")
                          each step; stops at the first surprise and prints the
                          failing step + the current screen so the model can re-plan.
                          Steps: {tap:"text"|[x,y]} {type:"..",into:".."} {key:"BACK"}
-                         {swipe:"up"} {open:"pkg|url"} {press:..} {wait:"text"}
+                         {swipe:"up"} {scroll:"down",amount:.45}
+                         {scrollTo:"text",dir:"down",max:8} {open:"pkg|url"} {press:..} {wait:"text"}
                          {gone:"text"} {sleep:ms} {wake:true}; any step: expect:"text"
+                         ; tap/press/type-into take near:"anchor text", and so
+                         does expect: {text:"Undo Like",near:"post text"}
                          or expect:{text,gone,app,timeoutMs}.
   screenshot shot.jpg    A .jpg name gives a fast small JPEG (720 px; --width N).
   mcp                    Run as an MCP server over stdio (tools: snapshot, act, jev,
@@ -208,6 +223,7 @@ function actStep(rest) {
     case "tap": case "press": return { [verb]: xy || val };
     case "type": return { type: val };
     case "key": case "swipe": case "open": case "wait": case "gone": return { [verb]: val };
+    case "scroll": return { scroll: args[0] || "down", ...(args[1] ? { amount: Number(args[1]) } : {}) };
     case "wake": return { wake: true };
     default: throw new Error(`act: unknown action "${verb}"`);
   }
@@ -405,8 +421,15 @@ async function main() {
       else console.log(out);
       break;
     }
+    case "read": {
+      const lines = await readText(serial);
+      if (json) console.log(JSON.stringify(lines));
+      else if (!lines.length) console.log("(no text on screen)");
+      else for (const l of lines) console.log(`(${l.cx},${l.cy})${l.tap ? " [tap]" : ""}${l.icon ? " [icon]" : ""} ${l.text}`);
+      break;
+    }
     case "tap": {
-      const t = await targetFor(serial, rest);
+      const t = await targetFor(serial, rest, opts.near);
       await tap(serial, t);
       const label = t.ref ? `@${t.ref}${t.name ? ` "${trim(t.name)}"` : ""} ` : "";
       emit(json, `tapped ${label}(${t.cx},${t.cy})${t.stale ? " [stale: used cached coords]" : ""}`, {
@@ -450,6 +473,12 @@ async function main() {
       await afterAct();
       break;
     }
+    case "scroll": {
+      await scroll(serial, rest[0] || "down", rest[1]);
+      emit(json, `scroll ${rest[0] || "down"}`, { action: "scroll", dir: rest[0] || "down" });
+      await afterAct();
+      break;
+    }
     case "wait": {
       const ok = await waitFor(serial, rest[0], rest[1] ? Number(rest[1]) : undefined);
       emit(json, ok ? `found "${rest[0]}"` : `TIMEOUT waiting for "${rest[0]}"`, {
@@ -470,6 +499,8 @@ async function main() {
       if (opts.expect != null || opts.gone != null) {
         step.expect = { ...(opts.expect != null ? { text: opts.expect } : {}), ...(opts.gone != null ? { gone: opts.gone } : {}), ...(opts.timeout ? { timeoutMs: opts.timeout } : {}) };
       }
+      if (opts.near && (step.tap || step.press)) step.near = opts.near;
+      if (opts.near && step.expect && step.expect.text != null) step.expect.near = opts.near;
       const r = await runJev(serial, [step]);
       printJev(r, json);
       if (!r.ok) process.exitCode = 2;

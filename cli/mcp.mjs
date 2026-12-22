@@ -11,14 +11,16 @@ import { readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { pickDevice, snapshot, screenshot, devicesList, runJev } from "./lib.mjs";
+import { pickDevice, snapshot, screenshot, devicesList, runJev, readText } from "./lib.mjs";
 import { compactScreen } from "./jev-core.mjs";
 
 const STEP_HELP =
   'Step objects, one action each: {"tap":"text"} or {"tap":[x,y]}, {"press":"text","ms":700}, ' +
-  '{"type":"value","into":"field text"}, {"key":"BACK|HOME|ENTER|DEL|RECENTS"}, {"swipe":"up|down|left|right"}, ' +
+  '{"type":"value","into":"field text"}, {"key":"BACK|HOME|ENTER|DEL|RECENTS"}, {"swipe":"up|down|left|right"} (fast fling), ' +
+  '{"scroll":"down|up","amount":0.45} (slow drag, no fling: use it to read feeds), {"scrollTo":"text","dir":"down","max":8}, ' +
   '{"open":"package or url"}, {"wait":"text","timeoutMs":6000}, {"gone":"text"}, {"sleep":ms}, {"wake":true}. ' +
-  'Any step may add "expect":"text" or "expect":{"text","gone","app","timeoutMs"} (checked right after the action).';
+  'Any step may add "expect":"text" or "expect":{"text","gone","app","timeoutMs","near"} (checked right after the action). ' +
+  'tap/press/into take "near":"anchor text" to pick one of several same-named buttons (each post\'s "Like"): the closest one below the anchor.';
 
 const TOOLS = [
   { name: "devices", description: "List connected Android phones.", inputSchema: { type: "object", properties: {} } },
@@ -26,6 +28,11 @@ const TOOLS = [
     name: "snapshot",
     description: "Read the current screen: foreground app plus interactive elements as @eN refs with names and centre coordinates.",
     inputSchema: { type: "object", properties: { query: { type: "string", description: "Only elements whose name contains this" } } },
+  },
+  {
+    name: "read",
+    description: "Read the screen as text: every visible text and icon label in reading order with coordinates ([tap] = inside something tappable). Use it to read posts, articles and chats; snapshot only lists tappable elements.",
+    inputSchema: { type: "object", properties: {} },
   },
   {
     name: "act",
@@ -64,6 +71,10 @@ export async function serveMcp({ explicit } = {}) {
           .filter((r) => !q || (r.name || "").toLowerCase().includes(q))
           .map((r) => `@${r.ref} [${r.type}]${r.name ? ` "${r.name.slice(0, 60)}"` : ""}${r.sig.password ? " [password]" : ""} (${r.cx},${r.cy})`);
         return text(lines.join("\n") || "(no interactive elements)");
+      }
+      case "read": {
+        const lines = await readText(await dev());
+        return text(lines.map((l) => `(${l.cx},${l.cy})${l.tap ? " [tap]" : ""}${l.icon ? " [icon]" : ""} ${l.text}`).join("\n") || "(no text on screen)");
       }
       case "act":
         return text(await runJev(await dev(), [args.step]));
