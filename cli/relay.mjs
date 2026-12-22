@@ -132,6 +132,27 @@ export function startRelay({ port = DEFAULT_PORT, host = "0.0.0.0", token, log =
     return devices.values().next().value || null;
   }
 
+  // The Link app sometimes drops and re-opens its socket right after setup
+  // (or on a Wi-Fi blip). A read that was in flight then fails with
+  // "disconnected" although the phone is back a moment later. Reads are safe
+  // to repeat, so wait for the same phone to come back and retry once.
+  // Actions (tap, type…) are never retried: they may already have run.
+  const SAFE = new Set(["ping", "info", "dump", "current", "screenshot"]);
+  async function callSafe(dev, method, params, timeoutMs) {
+    try {
+      return await call(dev, method, params, timeoutMs);
+    } catch (e) {
+      if (e.status !== 503 || !SAFE.has(method)) throw e;
+      const until = Date.now() + 8000;
+      while (Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 200));
+        const again = devices.get(dev.name);
+        if (again && again !== dev) return call(again, method, params, timeoutMs);
+      }
+      throw e;
+    }
+  }
+
   function call(dev, method, params, timeoutMs = 30000) {
     return new Promise((resolve, reject) => {
       const id = ++seq;
@@ -179,7 +200,7 @@ export function startRelay({ port = DEFAULT_PORT, host = "0.0.0.0", token, log =
           });
         }
         const t0 = Date.now();
-        const reply = await call(dev, body.method, body.params, Math.min(Number(body.timeoutMs) || 30000, 120000));
+        const reply = await callSafe(dev, body.method, body.params, Math.min(Number(body.timeoutMs) || 30000, 120000));
         return json(res, 200, { ...reply, ms: Date.now() - t0 });
       }
       if (req.method === "POST" && url.pathname === "/batch") {

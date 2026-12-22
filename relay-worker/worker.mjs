@@ -73,6 +73,19 @@ export class Relay extends DurableObject {
     }
     return out;
   }
+  // Reads are safe to repeat: if the phone re-opens its socket mid-read, wait
+  // for it to come back and retry once. Actions are never retried.
+  async callSafe(device, method, params, timeoutMs) {
+    try { return await this.call(device, method, params, timeoutMs); }
+    catch (e) {
+      if (![503, 404].includes(e.status) || !["ping", "info", "dump", "current", "screenshot"].includes(method)) throw e;
+      for (const until = Date.now() + 8000; Date.now() < until; ) {
+        await new Promise((r) => setTimeout(r, 250));
+        try { return await this.call(device, method, params, timeoutMs); } catch (e2) { if (![503, 404].includes(e2.status)) throw e2; }
+      }
+      throw e;
+    }
+  }
   call(device, method, params = {}, timeoutMs) {
     const devs = this.devices();
     const dev = device ? devs.get(device) : devs.values().next().value;
@@ -113,7 +126,7 @@ export class Relay extends DurableObject {
       if (!body.method) return json(400, { error: "method required" });
       const t0 = Date.now();
       try {
-        const reply = await this.call(body.device, body.method, body.params || {}, body.timeoutMs);
+        const reply = await this.callSafe(body.device, body.method, body.params || {}, body.timeoutMs);
         return json(200, { ...reply, ms: Date.now() - t0 });
       } catch (e) { return json(e.status || 500, { error: e.message }); }
     }
@@ -122,7 +135,7 @@ export class Relay extends DurableObject {
       try { body = JSON.parse((await req.text()) || "{}"); } catch { return json(400, { error: "bad json" }); }
       if (!Array.isArray(body.steps) || !body.steps.length) return json(400, { error: "steps[] required" });
       if (body.steps.length > 50) return json(400, { error: "max 50 steps per batch" });
-      try { return json(200, await runPlan((m, p, t) => this.call(body.device, m, p, t), body.steps, body)); }
+      try { return json(200, await runPlan((m, p, t) => this.callSafe(body.device, m, p, t), body.steps, body)); }
       catch (e) { return json(e.status || 500, { error: e.message }); }
     }
     return json(404, { error: "not found" });

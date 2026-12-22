@@ -176,6 +176,25 @@ test("link mode: a phone that reconnects replaces the old connection", async (t)
   assert.equal(r.stdout.trim(), "com.example/.LoginActivity");
 });
 
+test("link mode: a read in flight survives the phone reconnecting (CI doctor race)", async (t) => {
+  const relay = await startRelay({ port: 0, host: "127.0.0.1", token: TOKEN, log: () => {} });
+  t.after(() => relay.close());
+  // A phone that drops its socket instead of answering, like the Link app
+  // re-opening its connection right after setup.
+  const flaky = new WebSocket(`ws://127.0.0.1:${relay.port}/link?token=${TOKEN}&name=s10`);
+  await new Promise((r) => (flaky.onopen = r));
+  flaky.send(JSON.stringify({ type: "hello", name: "s10" }));
+  flaky.onmessage = () => setTimeout(() => flaky.close(), 50);
+  await new Promise((r) => setTimeout(r, 100));
+  const pending = cli(relay.port, "current");
+  await new Promise((r) => setTimeout(r, 400));
+  const good = await fakePhone(relay.port, []);
+  t.after(() => good.close());
+  const r = await pending;
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout.trim(), "com.example/.LoginActivity");
+});
+
 test("link mode: wrong token can't connect a phone", async (t) => {
   const relay = await startRelay({ port: 0, host: "127.0.0.1", token: TOKEN, log: () => {} });
   t.after(() => relay.close());
