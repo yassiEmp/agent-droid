@@ -42,6 +42,11 @@ function unescapeXml(s) {
   );
 }
 
+// Text fields: EditText and the subclasses that don't carry the name
+// (AutoCompleteTextView, MultiAutoCompleteTextView: Instagram's comment box,
+// search boxes with suggestions). Missing these made the field invisible.
+export const isEditClass = (c) => /EditText|AutoCompleteTextView/.test(c || "");
+
 export function parseNodes(xml) {
   const out = [];
   for (const tag of String(xml).match(/<node\b[^>]*>/g) || []) {
@@ -58,7 +63,7 @@ export function parseNodes(xml) {
       cls: a.class || "",
       clickable: a.clickable === "true" || a["long-clickable"] === "true",
       scrollable: a.scrollable === "true",
-      edit: (a.class || "").includes("EditText"),
+      edit: isEditClass(a.class),
       password: a.password === "true",
       b: { x1, y1, x2, y2 },
       cx: Math.round((x1 + x2) / 2),
