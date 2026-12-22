@@ -1,0 +1,39 @@
+name: publish
+
+# Publishes to npm when master's package.json version isn't on npm yet,
+# but only after the remote-mode checks (unit, Link APK, emulator e2e) pass.
+on:
+  workflow_run:
+    workflows: ["remote mode"]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - run: node --test test/*.test.mjs
+      - name: Publish if this version is new
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          if npm view "agent-droid@$V" version >/dev/null 2>&1; then
+            echo "agent-droid@$V is already on npm, nothing to do"; exit 0
+          fi
+          if [ -z "$NODE_AUTH_TOKEN" ]; then echo "::error::NPM_TOKEN secret is missing"; exit 1; fi
+          npm publish --access public
+          git tag "v$V" && git push origin "v$V" || true

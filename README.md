@@ -84,6 +84,41 @@ Setup takes about 2 minutes on the phone with no computer. See **[REMOTE.md](./R
    per-snapshot.
 4. Verify with `wait "text"` (blocks until it appears) or `logs`.
 
+## Fast mode and Jev: the LLM reasons, Jev acts quick
+
+Round trips to a model are the slow part of phone agents. So the model plans a
+few steps, and **Jev** runs them next to the phone, checking the screen after
+each one. It only comes back to the model when a check fails, with the failing
+step and the current screen so the model can re-plan.
+
+```bash
+# one action + its check, one round trip
+agent-droid act tap "Sign in" --expect "Inbox"
+
+# a whole plan (exit code 2 + screen when something unexpected happens)
+cat > plan.json <<'JSON'
+[
+  {"key": "HOME"},
+  {"open": "https://example.com", "expect": {"text": "documentation examples", "timeoutMs": 8000}},
+  {"swipe": "up"},
+  {"swipe": "down", "expect": "documentation examples"},
+  {"key": "HOME"}
+]
+JSON
+agent-droid jev plan.json
+
+# fast screenshot: a .jpg name gives a ~120 KB JPEG instead of a ~1 MB PNG
+agent-droid screenshot screen.jpg
+
+# MCP server (tools: devices, snapshot, act, jev, screenshot)
+agent-droid mcp
+```
+
+In remote mode the plan runs **on the relay** (`POST /batch`), so each step costs
+one relay→phone hop. Measured on a Galaxy S10+ over Wi-Fi in France, Cloudflare
+relay pinned to `weur`: a key press ~50–60 ms, a screen read ~180 ms, a 540 px
+JPEG screenshot ~0.4–0.5 s, a 5-step open-browser-and-scroll plan with checks ~2 s.
+
 ## Commands
 
 | Command | Purpose |

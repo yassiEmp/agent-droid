@@ -22,6 +22,7 @@ import { networkInterfaces, homedir } from "node:os";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { upgrade } from "./ws.mjs";
+import { runPlan } from "./jev-core.mjs";
 
 export const DEFAULT_PORT = 8790;
 const PING_MS = 20000;
@@ -177,8 +178,19 @@ export function startRelay({ port = DEFAULT_PORT, host = "0.0.0.0", token, log =
               : "no phone connected to the relay",
           });
         }
+        const t0 = Date.now();
         const reply = await call(dev, body.method, body.params, Math.min(Number(body.timeoutMs) || 30000, 120000));
-        return json(res, 200, reply);
+        return json(res, 200, { ...reply, ms: Date.now() - t0 });
+      }
+      if (req.method === "POST" && url.pathname === "/batch") {
+        // Jev: run a whole plan next to the phone, checking after each step.
+        const body = JSON.parse((await readBody(req)) || "{}");
+        if (!Array.isArray(body.steps) || !body.steps.length) return json(res, 400, { error: "steps[] required" });
+        if (body.steps.length > 50) return json(res, 400, { error: "max 50 steps per batch" });
+        const dev = pick(body.device);
+        if (!dev) return json(res, 404, { error: body.device ? `phone "${body.device}" is not connected` : "no phone connected to the relay" });
+        const out = await runPlan((m, p, t) => call(dev, m, p, Math.min(Number(t) || 30000, 120000)), body.steps, body);
+        return json(res, 200, out);
       }
       json(res, 404, { error: "not found" });
     } catch (e) {

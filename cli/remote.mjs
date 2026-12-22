@@ -52,11 +52,17 @@ export function makeLink(baseUrl, token, { fetchImpl = globalThis.fetch } = {}) 
     } catch {
       body = {};
     }
-    if (!res.ok) throw new Error(body.error || `relay answered HTTP ${res.status}`);
+    if (!res.ok) {
+      const msg = body.error || `relay answered HTTP ${res.status}`;
+      if (/^no phone connected/i.test(msg)) {
+        throw new Error("No phone connected to the relay. Open agent-droid Link on the phone and check it says Connected.");
+      }
+      throw new Error(msg);
+    }
     return body;
   }
 
-  const deviceName = (serial) => (serial ? String(serial).replace(/^link:/, "") : undefined);
+  const deviceName = (serial) => (serial ? String(serial).replace(/^link:/, "") || undefined : undefined);
 
   const link = {
     baseUrl,
@@ -64,6 +70,9 @@ export function makeLink(baseUrl, token, { fetchImpl = globalThis.fetch } = {}) 
       return (await request("/devices")).devices || [];
     },
     async pickDevice(explicit) {
+      // Fast path: with no explicit phone, let the relay pick the first one
+      // instead of paying a /devices round trip before every command.
+      if (!explicit && !process.env.AGENT_DROID_STRICT) return "link:";
       const list = await link.devices();
       const names = list.map((d) => d.name);
       if (explicit) {
@@ -96,6 +105,20 @@ export function makeLink(baseUrl, token, { fetchImpl = globalThis.fetch } = {}) 
         throw err;
       }
       return body.result;
+    },
+    // Jev: run a whole plan on the relay, next to the phone. Old relays
+    // without /batch get the same plan run step by step from here.
+    async batch(serial, steps, opts = {}) {
+      try {
+        return await request("/batch", {
+          method: "POST",
+          body: JSON.stringify({ device: deviceName(serial), steps, ...opts }),
+        });
+      } catch (e) {
+        if (!/not found|HTTP 404/i.test(e.message) || /phone|connected/i.test(e.message)) throw e;
+        const { runPlan } = await import("./jev-core.mjs");
+        return runPlan((m, p, t) => request("/rpc", { method: "POST", body: JSON.stringify({ device: deviceName(serial), method: m, params: p, timeoutMs: t }) }), steps, opts);
+      }
     },
     async dumpXml(serial) {
       // An empty tree usually means a transition; retry briefly like the adb path.

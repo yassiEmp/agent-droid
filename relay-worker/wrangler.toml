@@ -1,0 +1,20 @@
+# Cloudflare deploy of the agent-droid relay (free plan is enough).
+#   npx wrangler secret put TOKEN     # any long random string
+#   npx wrangler deploy
+name = "agent-droid-relay"
+main = "worker.mjs"
+compatibility_date = "2024-11-01"
+
+[vars]
+APK_URL = "https://github.com/yassiEmp/agent-droid/releases/download/link-latest/agent-droid-link.apk"
+# Pin the relay near the phone (weur, enam, apac…). Each Jev step is one
+# relay→phone hop, so this matters more than where the agent runs.
+RELAY_REGION = "weur"
+
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "Relay"
+
+[[migrations]]
+tag = "v1"
+new_classes = ["Relay"]

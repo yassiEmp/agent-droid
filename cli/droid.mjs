@@ -35,7 +35,9 @@ import {
   openTarget,
   wake,
   deviceInfo,
+  runJev,
 } from "./lib.mjs";
+import { readFileSync } from "node:fs";
 import { parseRemote, makeLink, connectAdb, pairAdb, enableTcpip } from "./remote.mjs";
 import { startRelay, resolveToken, localAddresses, linkUri, DEFAULT_PORT } from "./relay.mjs";
 
@@ -49,6 +51,10 @@ function parseArgs(argv) {
   let token; // --token: relay token (else AGENT_DROID_TOKEN)
   let port; // --port: relay listen port
   let host; // --host: relay bind address
+  let expect; // --expect: text that must be on screen after `act`
+  let gone; // --gone: text that must disappear after `act`
+  let timeout; // --timeout: ms for --expect/--gone
+  let width; // --width: screenshot max width
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--serial") serial = argv[++i];
     else if (argv[i] === "--remote") remote = argv[++i];
@@ -59,9 +65,13 @@ function parseArgs(argv) {
     else if (argv[i] === "--tag") tag = argv[++i];
     else if (argv[i] === "--json") json = true;
     else if (argv[i] === "--then") then = true;
+    else if (argv[i] === "--expect") expect = argv[++i];
+    else if (argv[i] === "--gone") gone = argv[++i];
+    else if (argv[i] === "--timeout") timeout = Number(argv[++i]);
+    else if (argv[i] === "--width") width = Number(argv[++i]);
     else args.push(argv[i]);
   }
-  return { serial, tag, json, then, remote, token, port, host, cmd: args[0], rest: args.slice(1) };
+  return { serial, tag, json, then, remote, token, port, host, expect, gone, timeout, width, cmd: args[0], rest: args.slice(1) };
 }
 
 const MAX_NAME = 60; // keep snapshot lines token-cheap on busy screens
@@ -129,6 +139,23 @@ COMMANDS
   wake                   Turn the screen on (can't unlock a PIN — that needs the human).
   help, --help, -h       Show this help.
 
+FAST MODE + JEV ("the LLM reasons, Jev acts quick")
+  act <action> [target] [--expect T] [--gone T] [--timeout ms]
+                         One action plus its check in ONE round trip, e.g.
+                           act tap "Sign in" --expect "Inbox"
+                           act type "café" --expect "café"      act key BACK
+                           act open com.android.chrome --expect "Search"
+  jev <plan.json | ->    Run a whole plan (JSON array of steps) with a check after
+                         each step; stops at the first surprise and prints the
+                         failing step + the current screen so the model can re-plan.
+                         Steps: {tap:"text"|[x,y]} {type:"..",into:".."} {key:"BACK"}
+                         {swipe:"up"} {open:"pkg|url"} {press:..} {wait:"text"}
+                         {gone:"text"} {sleep:ms} {wake:true}; any step: expect:"text"
+                         or expect:{text,gone,app,timeoutMs}.
+  screenshot shot.jpg    A .jpg name gives a fast small JPEG (720 px; --width N).
+  mcp                    Run as an MCP server over stdio (tools: snapshot, act, jev,
+                         screenshot, devices). One warm process = fastest path.
+
 REMOTE MODE (same commands, phone anywhere: Wi-Fi or 4G, no cable)
   relay [--port 8790] [--host 0.0.0.0] [--token T]
                          Run the relay on an always-on box the phone can reach
@@ -170,6 +197,34 @@ EXAMPLES
   agent-droid wait "Sign In"
 
 Maintainer/debug guide: see MAINTAINING.md in the repo.`;
+
+// `act tap "Sign in"` → { tap: "Sign in" }; `act tap 540 1200` → { tap: [540,1200] }.
+function actStep(rest) {
+  const [verb, ...args] = rest;
+  if (!verb) throw new Error('usage: agent-droid act <tap|press|type|key|swipe|open|wake|wait|gone> [target] [--expect T]');
+  const xy = args.length === 2 && args.every((v) => /^\d+$/.test(v)) ? args.map(Number) : null;
+  const val = args.join(" ");
+  switch (verb) {
+    case "tap": case "press": return { [verb]: xy || val };
+    case "type": return { type: val };
+    case "key": case "swipe": case "open": case "wait": case "gone": return { [verb]: val };
+    case "wake": return { wake: true };
+    default: throw new Error(`act: unknown action "${verb}"`);
+  }
+}
+
+function printJev(r, json) {
+  if (json) return console.log(JSON.stringify(r));
+  for (const s of r.steps || []) {
+    console.log(`${s.ok ? "ok " : "FAIL"} ${s.i + 1}. ${s.do}${s.note ? " " + s.note : ""} ${s.ms}ms${s.error ? " — " + s.error : ""}`);
+  }
+  console.log(r.ok ? `done: ${r.ran} step(s) in ${r.totalMs}ms` : `stopped at step ${r.failedAt + 1}: ${r.error}`);
+  if (!r.ok && r.screen) {
+    console.log(`screen now: ${r.screen.app}`);
+    for (const l of r.screen.refs) console.log(l);
+  }
+  if (r.error && !r.steps) console.log(`error: ${r.error}`);
+}
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
@@ -243,6 +298,7 @@ async function main() {
   }
 
   if (cmd === "doctor") {
+    if (isLink()) process.env.AGENT_DROID_STRICT = "1";
     try {
       const s = await pickDevice(explicit);
       const dumper = await hasDumper(s);
@@ -301,6 +357,11 @@ async function main() {
     return;
   }
 
+  if (cmd === "mcp") {
+    const { serveMcp } = await import("./mcp.mjs");
+    return serveMcp({ explicit });
+  }
+
   const serial = await pickDevice(explicit);
 
   // --then: re-snapshot after an action so the agent sees the result without a
@@ -326,6 +387,7 @@ async function main() {
         }
         printRefs(refs, json);
       } catch (e) {
+        if (/^No phone connected|is not connected|can't reach the relay/.test(e.message)) throw e;
         // Even the animation-proof dumper failed (or couldn't be installed).
         emit(json, undefined, { error: e.message, code: e.code || null, hint: "screenshot + tap X Y, or logs" });
         if (!json) {
@@ -403,8 +465,27 @@ async function main() {
       emit(json, focus, { action: "current", foreground: focus });
       break;
     }
+    case "act": {
+      const step = actStep(rest);
+      if (opts.expect != null || opts.gone != null) {
+        step.expect = { ...(opts.expect != null ? { text: opts.expect } : {}), ...(opts.gone != null ? { gone: opts.gone } : {}), ...(opts.timeout ? { timeoutMs: opts.timeout } : {}) };
+      }
+      const r = await runJev(serial, [step]);
+      printJev(r, json);
+      if (!r.ok) process.exitCode = 2;
+      break;
+    }
+    case "jev": {
+      const src = !rest[0] || rest[0] === "-" ? readFileSync(0, "utf8") : readFileSync(rest[0], "utf8");
+      let steps = JSON.parse(src);
+      if (!Array.isArray(steps)) steps = steps.steps;
+      const r = await runJev(serial, steps);
+      printJev(r, json);
+      if (!r.ok) process.exitCode = 2;
+      break;
+    }
     case "screenshot": {
-      const file = await screenshot(serial, rest[0] || "droid-shot.png");
+      const file = await screenshot(serial, rest[0] || "droid-shot.png", { width: opts.width });
       emit(json, file, { action: "screenshot", file });
       break;
     }
