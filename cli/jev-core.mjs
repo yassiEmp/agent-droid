@@ -14,10 +14,13 @@
 // Step shapes (one action key per step; all accept `expect` and `note`):
 //   { tap: "Sign in" }            tap the element whose name matches (text/desc)
 //   { tap: [540, 1200] }          tap coordinates
+//   { tap: "Like", near: "Every AI agent runs" }   the "Like" under that post
 //   { press: "Photo", ms: 700 }   long-press (text or [x,y])
 //   { type: "hello", into: "Search" }   focus `into` (optional), then type (any Unicode)
 //   { key: "ENTER" }              BACK HOME ENTER DEL RECENTS NOTIFICATIONS …
-//   { swipe: "up" }               up | down | left | right
+//   { swipe: "up" }               up | down | left | right (a fast fling)
+//   { scroll: "down", amount: 0.45 }  slow drag, moves ~amount of the screen, no fling
+//   { scrollTo: "@handle", dir: "up", max: 8 }  scroll until that text is on screen
 //   { open: "com.android.chrome" } package name, URL or deep link
 //   { wake: true }
 //   { sleep: 500 }
@@ -69,7 +72,10 @@ const inside = (c, n) => c.b.x1 >= n.b.x1 && c.b.x2 <= n.b.x2 && c.b.y1 >= n.b.y
 
 function nameOf(n, all) {
   if (n.desc || n.text) return n.desc || n.text;
-  const c = all.find((x) => x !== n && (x.text || x.desc) && inside(x, n));
+  // Descendants follow their parent in document order: look there first, so an
+  // overlay isn't named after what lies under it in an earlier layer.
+  const at = all.indexOf(n);
+  const c = [...all.slice(at + 1), ...all.slice(0, Math.max(at, 0))].find((x) => x !== n && (x.text || x.desc) && inside(x, n));
   return c ? c.text || c.desc : "";
 }
 
@@ -82,7 +88,8 @@ export function interactive(nodes) {
 // Find the best element for a text query: exact name match first, then the
 // shortest name containing it; interactive elements win over plain text (a
 // plain text match taps the smallest clickable ancestor, else its centre).
-export function findTarget(nodes, query) {
+export function findTarget(nodes, query, near) {
+  if (near != null && String(near).trim()) return findNear(nodes, query, near);
   const q = String(query).toLowerCase().trim();
   // Scroll containers often inherit a child's name; never aim a text tap at one.
   const acts = interactive(nodes).filter((n) => !n.scrollable || n.clickable);
@@ -108,10 +115,84 @@ export function findTarget(nodes, query) {
   return parents[0] ? { ...parents[0], name: t.text || t.desc } : { ...t, name: t.text || t.desc };
 }
 
+// `near`: several elements share a name (every post in a feed has a "Like"
+// button). Anchor on a text that identifies the item, then take the matching
+// element closest BELOW the anchor's top (actions sit under their post).
+// Ties go to the smaller element.
+export function anchorFor(nodes, near) {
+  const a = String(near).toLowerCase().trim();
+  const hits = nodes.filter((n) => (n.text + "\n" + n.desc).toLowerCase().includes(a));
+  if (!hits.length) return null;
+  hits.sort((x, y) => (x.b.x2 - x.b.x1) * (x.b.y2 - x.b.y1) - (y.b.x2 - y.b.x1) * (y.b.y2 - y.b.y1));
+  return hits[0];
+}
+
+export function findNear(nodes, query, near) {
+  const anchor = anchorFor(nodes, near);
+  if (!anchor) return null;
+  const q = String(query).toLowerCase().trim();
+  const acts = interactive(nodes).filter((n) => !n.scrollable || n.clickable);
+  // Exact names only, then fall back to "contains": a near-tap on "Post" must
+  // never hit "Post options" (which opens Block/Report) when a real "Post" exists.
+  const exact = acts.filter((n) => n.name.toLowerCase() === q);
+  let pool = exact.length ? exact : acts.filter((n) => n.name.toLowerCase().includes(q));
+  if (!pool.length) return null;
+  // Only BELOW the anchor's top (up to 2400 px, a post with a quote card can
+  // be that tall) is where a post's actions live. The previous post's action
+  // row sits just above the next post's author line, so nothing above counts:
+  // if this post's button is still off screen, returning null (the agent
+  // scrolls) beats tapping the PREVIOUS post's button.
+  const dist = (n) => n.cy - anchor.b.y1;
+  const ok = (n) => n.cy >= anchor.b.y1 && n.cy - anchor.b.y1 <= 2400;
+  const inRange = pool.filter(ok);
+  if (!inRange.length) return null;
+  pool = inRange;
+  pool.sort((x, y) => dist(x) - dist(y) || (x.b.x2 - x.b.x1) * (x.b.y2 - x.b.y1) - (y.b.x2 - y.b.x1) * (y.b.y2 - y.b.y1));
+  return pool[0];
+}
+
+// Readable screen: every visible text / icon label in reading order, so a model
+// can judge content (a post, an article) without a screenshot. System bars and
+// floating accessibility buttons are dropped. Each line: "(cx,cy) text", with
+// [tap] when the text sits inside something clickable.
+export function readScreen(nodes, { maxLen = 600 } = {}) {
+  const SKIP_PKG = /^(com\.android\.systemui|com\.samsung\.accessibility)/;
+  const SKIP_DESC = /^(Assistant menu)$/;
+  const acts = nodes.filter((n) => n.clickable);
+  const out = [];
+  for (const n of nodes) {
+    if (SKIP_PKG.test(n.pkg)) continue;
+    const t = n.text || n.desc;
+    if (!t || SKIP_DESC.test(t)) continue;
+    // A tab is often both a desc ("Top") and a text child ("Top"): print once.
+    if (out.some((o) => o.raw === t && Math.abs(o.cy - n.cy) < 80 && Math.abs(o.cx - n.cx) < 200)) continue;
+    const tappable = n.clickable || acts.some((p) => inside(n, p) && (p.b.y2 - p.b.y1) < 600);
+    const body = t.replace(/\s*\n+\s*/g, " / ");
+    out.push({ raw: t, text: body.length > maxLen ? body.slice(0, maxLen - 1) + "…" : body, cx: n.cx, cy: n.cy, tap: tappable, icon: !n.text });
+  }
+  out.sort((a, b) => a.cy - b.cy || a.cx - b.cx);
+  return out.map(({ raw, ...o }) => o);
+}
+
 const hasText = (nodes, q) => {
   const s = String(q).toLowerCase();
   return nodes.some((n) => n.text.toLowerCase().includes(s) || n.desc.toLowerCase().includes(s));
 };
+
+// Is `q` on screen under the anchor, before the next item starts? Used to
+// check "Undo Like" appeared on THIS post, not on another liked post nearby.
+// The search stops at the first repeat of the target's own kind of label
+// below the anchor (`within` px, default 2400).
+function hasTextNear(nodes, q, near, within) {
+  const anchor = anchorFor(nodes, near);
+  if (!anchor) return false;
+  const s = String(q).toLowerCase();
+  const max = Number(within) || 2400;
+  const below = nodes
+    .filter((n) => n.cy >= anchor.b.y1 && n.cy - anchor.b.y1 <= max)
+    .sort((a, b) => a.cy - b.cy);
+  return below.some((n) => n.text.toLowerCase().includes(s) || n.desc.toLowerCase().includes(s));
+}
 
 // Compact screen for the reasoning model: foreground app + interactive refs.
 export function compactScreen(nodes, app) {
@@ -123,7 +204,28 @@ export function compactScreen(nodes, app) {
   return { app: app || (nodes[0] && nodes[0].pkg) || "unknown", refs };
 }
 
-const ACTIONS = ["tap", "press", "type", "key", "swipe", "open", "wake", "sleep", "wait", "gone"];
+const ACTIONS = ["tap", "press", "type", "key", "swipe", "scroll", "scrollTo", "open", "wake", "sleep", "wait", "gone"];
+
+// A controlled scroll: a slow drag (no fling), so one call moves the content
+// by about `amount` of the screen height and stops. A fast swipe flings: on a
+// feed it can jump several screens (or back to the top), so the post you just
+// read is gone. "down" shows what is below (the finger moves up).
+export function scrollGesture(nodes, dir, amount) {
+  let w = 0, h = 0;
+  for (const n of nodes) { if (n.b.x2 > w) w = n.b.x2; if (n.b.y2 > h) h = n.b.y2; }
+  if (!w || !h) { w = 1080; h = 2340; }
+  const a = Math.min(Math.max(Number(amount) || 0.45, 0.1), 0.7);
+  // Drag down the left edge: media carousels and video players in feeds are
+  // indented and can swallow a vertical drag that starts on them.
+  const x = Math.round(w * 0.08);
+  const top = Math.round(h * (0.5 - a / 2)), bottom = Math.round(h * (0.5 + a / 2));
+  const ms = Math.round(500 + a * 900);
+  switch (dir) {
+    case "down": return { x1: x, y1: bottom, x2: x, y2: top, ms };
+    case "up": return { x1: x, y1: top, x2: x, y2: bottom, ms };
+    default: throw new Error(`scroll dir must be down|up (got "${dir}")`);
+  }
+}
 
 export function stepKind(step) {
   const k = ACTIONS.find((a) => step && Object.prototype.hasOwnProperty.call(step, a));
@@ -165,12 +267,12 @@ export async function runPlan(call, steps, opts = {}) {
     throw new Error("empty screen (locked, off, or mid-transition)");
   };
   const fresh = async () => cache || (await dump());
-  const pointFor = async (target) => {
+  const pointFor = async (target, near) => {
     if (Array.isArray(target)) return { cx: Number(target[0]), cy: Number(target[1]), name: null };
     const nodes = await fresh();
-    let n = findTarget(nodes, target);
-    if (!n && cache) n = findTarget(await dump(), target); // cache was stale
-    if (!n) throw new Error(`nothing on screen matches "${target}"`);
+    let n = findTarget(nodes, target, near);
+    if (!n && cache) n = findTarget(await dump(), target, near); // cache was stale
+    if (!n) throw new Error(near ? `nothing matching "${target}" near "${near}"` : `nothing on screen matches "${target}"`);
     return n;
   };
   const check = async (exp) => {
@@ -179,7 +281,7 @@ export async function runPlan(call, steps, opts = {}) {
       const nodes = await dump();
       let app = null;
       if (exp.app) app = String((await rpc("current")) || "");
-      const okText = exp.text == null || hasText(nodes, exp.text);
+      const okText = exp.text == null || (exp.near ? hasTextNear(nodes, exp.text, exp.near, exp.within) : hasText(nodes, exp.text));
       const okGone = exp.gone == null || !hasText(nodes, exp.gone);
       const okApp = exp.app == null || app.startsWith(exp.app);
       if (okText && okGone && okApp) return true;
@@ -203,20 +305,20 @@ export async function runPlan(call, steps, opts = {}) {
       let note = "";
       switch (kind) {
         case "tap": {
-          const n = await pointFor(step.tap);
+          const n = await pointFor(step.tap, step.near);
           await rpc("tap", { x: n.cx, y: n.cy });
           note = n.name ? `"${n.name}" (${n.cx},${n.cy})` : `(${n.cx},${n.cy})`;
           break;
         }
         case "press": {
-          const n = await pointFor(step.press);
+          const n = await pointFor(step.press, step.near);
           await rpc("press", { x: n.cx, y: n.cy, ms: Number(step.ms) || 700 });
           note = `(${n.cx},${n.cy})`;
           break;
         }
         case "type": {
           if (step.into != null) {
-            const n = await pointFor(step.into);
+            const n = await pointFor(step.into, step.near);
             await rpc("tap", { x: n.cx, y: n.cy });
             await sleep(250);
           }
@@ -230,6 +332,30 @@ export async function runPlan(call, steps, opts = {}) {
         case "swipe":
           await rpc("swipe", { dir: String(step.swipe) });
           break;
+        case "scroll": {
+          const g = scrollGesture(await fresh(), String(step.scroll), step.amount);
+          await rpc("swipe", g, g.ms + 4000);
+          await sleep(250); // let the list settle before the next read
+          note = `${step.scroll} ${Math.abs(g.y2 - g.y1)}px`;
+          break;
+        }
+        case "scrollTo": {
+          // Scroll (no fling) until the text is on screen, up to `max` moves.
+          const dir = String(step.dir || "down");
+          const max = Math.min(Number(step.max) || 8, 30);
+          let moves = 0;
+          let nodes = await dump();
+          while (!hasText(nodes, step.scrollTo)) {
+            if (moves >= max) throw new Error(`"${step.scrollTo}" not found after ${max} scroll(s) ${dir}`);
+            const g = scrollGesture(nodes, dir, step.amount);
+            await rpc("swipe", g, g.ms + 4000);
+            await sleep(250);
+            moves++;
+            nodes = await dump();
+          }
+          note = `found after ${moves} scroll(s)`;
+          break;
+        }
         case "open":
           await rpc("open", { target: String(step.open) });
           break;
@@ -242,7 +368,7 @@ export async function runPlan(call, steps, opts = {}) {
         default:
           break; // wait / gone are pure checks
       }
-      if (kind !== "wait" && kind !== "gone") cache = null; // the screen may have changed
+      if (kind !== "wait" && kind !== "gone" && kind !== "scrollTo") cache = null; // the screen may have changed
       const exp = normExpect(step, kind);
       if (exp) await check(exp);
       results.push({ i, do: kind, ok: true, ms: Date.now() - s0, ...(note ? { note } : {}) });

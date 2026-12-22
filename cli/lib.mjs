@@ -229,20 +229,28 @@ function label(n) {
   return "button";
 }
 
-// Best human-readable name: own text/desc, else nearest descendant text.
+// Best human-readable name: own text/desc, else the first descendant's text or
+// desc. Jetpack Compose apps (X, Gmail, Play Store) put an icon button's label
+// on a child's content-desc, not on the clickable node: "Like", "Reply",
+// "Explore". Reading only descendant text named those buttons after their
+// counters ("122") or left them blank. Same rule as jev-core's nameOf.
 export function nameFor(n, all) {
   const own = (n.content_desc || n["content-desc"] || n.text || "").trim();
   if (own) return own;
-  const inside = all.find(
+  // Real descendants come right after their parent in document order; search
+  // there first so an overlay (a floating "Post" button) isn't named after
+  // whatever lies geometrically under it in an earlier layer ("Bookmark").
+  const at = all.indexOf(n);
+  const inside = [...all.slice(at + 1), ...all.slice(0, Math.max(at, 0))].find(
     (c) =>
       c !== n &&
-      (c.text || "").trim() &&
+      ((c.text || "").trim() || (c["content-desc"] || "").trim()) &&
       c.bounds.x1 >= n.bounds.x1 &&
       c.bounds.x2 <= n.bounds.x2 &&
       c.bounds.y1 >= n.bounds.y1 &&
       c.bounds.y2 <= n.bounds.y2,
   );
-  return inside ? inside.text.trim() : "";
+  return inside ? ((inside.text || "").trim() || (inside["content-desc"] || "").trim()) : "";
 }
 
 export async function snapshot(serial) {
@@ -312,12 +320,24 @@ async function loadRef(serial, ref) {
 // (case-insensitive). Lets an agent act in one call without the
 // snapshot→read→pick-ref→act round-trip. Prefers the most specific (shortest)
 // matching name when several match.
-export async function resolveByText(serial, query) {
+export async function resolveByText(serial, query, near) {
+  if (near) {
+    const { parseNodes, findNear } = await import("./jev-core.mjs");
+    const nodes = parseNodes(await dumpXml(serial));
+    const n = findNear(nodes, query, near);
+    if (!n) throw new Error(`No element matching "${query}" near "${near}". Run \`droid read\` to see the screen.`);
+    return { cx: n.cx, cy: n.cy, stale: false, name: n.name };
+  }
   const refs = await snapshot(serial);
   const q = query.toLowerCase();
   const matches = refs.filter((r) => (r.name || "").toLowerCase().includes(q));
   if (matches.length === 0) {
-    throw new Error(`No element matching "${query}". Run \`droid snapshot\` to see what's on screen.`);
+    // Plain text (a post body, a caption) isn't in the ref list: tap it the way
+    // Jev does, on its smallest clickable ancestor, else on the text itself.
+    const { parseNodes, findTarget } = await import("./jev-core.mjs");
+    const n = findTarget(parseNodes(await dumpXml(serial)), query);
+    if (n) return { cx: n.cx, cy: n.cy, stale: false, name: n.name };
+    throw new Error(`No element matching "${query}". Run \`droid read\` or \`droid snapshot\` to see what's on screen.`);
   }
   m0Sort(matches, q);
   const m = matches[0];
@@ -371,7 +391,12 @@ export function matchLive(all, refObj) {
   return { cx: c.cx, cy: c.cy, stale: false };
 }
 
-export async function targetFor(serial, refOrXY) {
+export async function readText(serial) {
+  const { parseNodes, readScreen } = await import("./jev-core.mjs");
+  return readScreen(parseNodes(await dumpXml(serial)));
+}
+
+export async function targetFor(serial, refOrXY, near) {
   // `tap X Y` — two integer args → raw coordinates.
   if (refOrXY.length === 2 && refOrXY.every((v) => /^\d+$/.test(v))) {
     return { cx: Number(refOrXY[0]), cy: Number(refOrXY[1]), stale: false };
@@ -383,7 +408,7 @@ export async function targetFor(serial, refOrXY) {
     return { ...(await resolveLive(serial, refObj)), ref: refObj.ref, name: refObj.name };
   }
   // `tap "Sign In"` — anything else is a visible-text query.
-  return resolveByText(serial, refOrXY.join(" "));
+  return resolveByText(serial, refOrXY.join(" "), near);
 }
 
 export async function tap(serial, target) {
@@ -428,6 +453,14 @@ export async function swipe(serial, dir) {
   const m = moves[dir];
   if (!m) throw new Error(`swipe dir must be up|down|left|right`);
   adbRaw(serial, ["shell", "input", "swipe", ...m.map(String), "300"]);
+}
+
+// Controlled scroll (no fling), see jev-core scrollGesture.
+export async function scroll(serial, dir, amount) {
+  const { parseNodes, scrollGesture } = await import("./jev-core.mjs");
+  const g = scrollGesture(parseNodes(await dumpXml(serial)), dir, amount);
+  if (LINK) return LINK.call(serial, "swipe", g);
+  adbRaw(serial, ["shell", "input", "swipe", String(g.x1), String(g.y1), String(g.x2), String(g.y2), String(g.ms)]);
 }
 
 export async function currentFocus(serial) {
@@ -522,7 +555,7 @@ export async function runJev(serial, steps, opts = {}) {
       case "press": adbRaw(serial, ["shell", "input", "swipe", String(p.x), String(p.y), String(p.x), String(p.y), String(p.ms || 700)]); break;
       case "type": await typeText(serial, p.text); break;
       case "key": await key(serial, p.name); break;
-      case "swipe": await swipe(serial, p.dir); break;
+      case "swipe": p.x1 != null ? adbRaw(serial, ["shell", "input", "swipe", String(p.x1), String(p.y1), String(p.x2), String(p.y2), String(p.ms || 300)]) : await swipe(serial, p.dir); break;
       case "open": await openTarget(serial, p.target); break;
       case "wake": await wake(serial); break;
       case "current": return { ok: true, result: await currentFocus(serial) };

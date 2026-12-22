@@ -64,6 +64,35 @@ export class Relay extends DurableObject {
     super(ctx, env);
     this.pending = new Map();
     this.seq = 0;
+    this.locks = new Map(); // device -> tail of its run queue
+  }
+  // Run lock: one driver at a time per phone. Two agents interleaving taps on
+  // the same screen (one plan scrolling while another types) is how a tap lands
+  // in the wrong app. Plans and single actions queue per phone and run in
+  // order; reads (dump, screenshot, current…) never wait. A caller that waits
+  // longer than `waitMs` gets HTTP 409 "phone busy" instead of a stale action.
+  async withLock(device, waitMs, fn) {
+    const key = device || (this.devices().keys().next().value ?? "default");
+    const prev = this.locks.get(key) || Promise.resolve();
+    let release;
+    const mine = new Promise((r) => (release = r));
+    const tail = prev.then(() => mine);
+    this.locks.set(key, tail);
+    let timer;
+    const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(Object.assign(new Error(`phone busy: another run has been driving "${key}" for over ${Math.round(waitMs / 1000)}s; try again when it ends`), { status: 409 })), waitMs); });
+    try {
+      await Promise.race([prev, timeout]);
+    } catch (e) {
+      // Give up our slot without blocking the queue behind us.
+      prev.then(release, release);
+      if (this.locks.get(key) === tail) tail.then(() => { if (this.locks.get(key) === tail) this.locks.delete(key); });
+      throw e;
+    } finally { clearTimeout(timer); }
+    try { return await fn(); }
+    finally {
+      release();
+      if (this.locks.get(key) === tail) this.locks.delete(key);
+    }
   }
   devices() {
     const out = new Map();
@@ -125,8 +154,10 @@ export class Relay extends DurableObject {
       try { body = JSON.parse((await req.text()) || "{}"); } catch { return json(400, { error: "bad json" }); }
       if (!body.method) return json(400, { error: "method required" });
       const t0 = Date.now();
+      const READS = ["ping", "info", "dump", "current", "screenshot"];
       try {
-        const reply = await this.callSafe(body.device, body.method, body.params || {}, body.timeoutMs);
+        const run = () => this.callSafe(body.device, body.method, body.params || {}, body.timeoutMs);
+        const reply = READS.includes(body.method) ? await run() : await this.withLock(body.device, Number(body.lockWaitMs) || 30000, run);
         return json(200, { ...reply, ms: Date.now() - t0 });
       } catch (e) { return json(e.status || 500, { error: e.message }); }
     }
@@ -135,7 +166,7 @@ export class Relay extends DurableObject {
       try { body = JSON.parse((await req.text()) || "{}"); } catch { return json(400, { error: "bad json" }); }
       if (!Array.isArray(body.steps) || !body.steps.length) return json(400, { error: "steps[] required" });
       if (body.steps.length > 50) return json(400, { error: "max 50 steps per batch" });
-      try { return json(200, await runPlan((m, p, t) => this.callSafe(body.device, m, p, t), body.steps, body)); }
+      try { return json(200, await this.withLock(body.device, Number(body.lockWaitMs) || 30000, () => runPlan((m, p, t) => this.callSafe(body.device, m, p, t), body.steps, body))); }
       catch (e) { return json(e.status || 500, { error: e.message }); }
     }
     return json(404, { error: "not found" });
