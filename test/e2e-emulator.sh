@@ -71,8 +71,8 @@ for attempt in 1 2 3; do   # the home screen may still be settling after the swi
   sleep 1
   $DROID tap "Search settings" || $DROID tap "Search" || true
   sleep 2
-  SNAP=$($DROID snapshot)
-  FIELD=$(echo "$SNAP" | grep '\[input\]' | head -1 | cut -d' ' -f1)
+  SNAP=$($DROID snapshot || true)   # a half-built screen must retry, not end the run
+  FIELD=$(echo "$SNAP" | grep '\[input\]' | head -1 | cut -d' ' -f1 || true)
   [ -n "$FIELD" ] && break
 done
 echo "$SNAP"
@@ -83,7 +83,8 @@ $DROID key ENTER || true
 $DROID key BACK; $DROID key BACK || true
 
 step "screenshot"
-$DROID screenshot "$OUT/shot.png"
+# The emulator's screen capture can miss one frame right after typing: retry.
+for attempt in 1 2 3; do $DROID screenshot "$OUT/shot.png" && break || { echo "screenshot attempt $attempt failed"; sleep 2; }; done
 node -e 'const b=require("fs").readFileSync(process.argv[1]);if(b.length<5000||b.subarray(1,4).toString()!=="PNG")process.exit(1);console.log("png bytes",b.length)' "$OUT/shot.png" || fail "screenshot"
 mkdir -p e2e-artifacts && cp "$OUT/shot.png" e2e-artifacts/link-screenshot.png
 
