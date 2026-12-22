@@ -227,20 +227,31 @@ final class Commands {
     return focusedInput();
   }
 
+  // SET_TEXT can return false when the field we hold is a stale snapshot: on
+  // search screens the EditText is often rebuilt while the keyboard and
+  // suggestions animate in, right after the tap that focused it. So on a
+  // refusal, refresh the node (or look the field up again) and retry briefly
+  // before giving up.
   private Object setFocusedText(String text, boolean append) throws InterruptedException {
     AccessibilityNodeInfo f = inputTarget();
     if (f == null) throw new IllegalStateException("no text field is focused: tap the field first");
-    String current = "";
-    if (append && f.getText() != null) {
-      boolean hint = Build.VERSION.SDK_INT >= 26 && f.isShowingHintText();
-      if (!hint) current = f.getText().toString();
+    for (int attempt = 0; attempt < 6; attempt++) {
+      if (attempt > 0) {
+        Thread.sleep(200);
+        AccessibilityNodeInfo again = inputTarget();
+        if (again != null) f = again;
+        else f.refresh();
+      }
+      String current = "";
+      if (append && f.getText() != null) {
+        boolean hint = Build.VERSION.SDK_INT >= 26 && f.isShowingHintText();
+        if (!hint) current = f.getText().toString();
+      }
+      Bundle args = new Bundle();
+      args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, current + text);
+      if (f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true;
     }
-    Bundle args = new Bundle();
-    args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, current + text);
-    if (!f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-      throw new IllegalStateException("this field refused text input");
-    }
-    return true;
+    throw new IllegalStateException("this field refused text input");
   }
 
   private Object key(String name) {

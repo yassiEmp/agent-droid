@@ -51,7 +51,7 @@ step "open Settings by package, then snapshot"
 $DROID open com.android.settings
 $DROID wait "Network" 15000 || fail "Settings never showed 'Network'"
 $DROID snapshot | tee "$OUT/snap.txt"
-grep -q '@e1' "$OUT/snap.txt" || fail "snapshot had no refs"
+grep -q "@e1" "$OUT/snap.txt" || { AGENT_DROID_DEBUG_XML="$OUT/empty.xml" $DROID snapshot; head -c 4000 "$OUT/empty.xml" 2>/dev/null; fail "snapshot had no refs"; }
 $DROID current | tee "$OUT/current.txt"
 grep -q "com.android.settings" "$OUT/current.txt" || fail "current is not Settings"
 

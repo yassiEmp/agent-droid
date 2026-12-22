@@ -1,7 +1,7 @@
 name: publish
 
 # Publishes to npm when master's package.json version isn't on npm yet,
-# but only after the remote-mode checks (unit, Link APK, emulator e2e) pass.
+# with npm trusted publishing (OIDC), only after the remote-mode checks (unit, Link APK, emulator e2e) pass.
 on:
   workflow_run:
     workflows: ["remote mode"]
@@ -23,19 +23,17 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
-      # npm >= 11.5 publishes with GitHub OIDC (trusted publishing) when the
-      # package trusts this workflow; NPM_TOKEN stays as the fallback.
-      - run: npm install -g npm@latest
+      # Trusted publishing: npm (>= 11.5.1) trades this job's GitHub OIDC token
+      # for a short-lived publish credential. No npm token is stored anywhere.
+      - run: npm install -g npm@latest && npm --version
       - run: node --test test/*.test.mjs
-      - name: Publish if this version is new
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Publish if this version is new (OIDC)
         run: |
           V=$(node -p "require('./package.json').version")
           if npm view "agent-droid@$V" version >/dev/null 2>&1; then
             echo "agent-droid@$V is already on npm, nothing to do"; exit 0
           fi
-          npm publish --access public --provenance
+          npm publish --access public
           git tag "v$V" && git push origin "v$V" || true
