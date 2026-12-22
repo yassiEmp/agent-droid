@@ -25,6 +25,9 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
+      # npm >= 11.5 publishes with GitHub OIDC (trusted publishing) when the
+      # package trusts this workflow; NPM_TOKEN stays as the fallback.
+      - run: npm install -g npm@latest
       - run: node --test test/*.test.mjs
       - name: Publish if this version is new
         env:
@@ -34,6 +37,5 @@ jobs:
           if npm view "agent-droid@$V" version >/dev/null 2>&1; then
             echo "agent-droid@$V is already on npm, nothing to do"; exit 0
           fi
-          if [ -z "$NODE_AUTH_TOKEN" ]; then echo "::error::NPM_TOKEN secret is missing"; exit 1; fi
-          npm publish --access public
+          npm publish --access public --provenance
           git tag "v$V" && git push origin "v$V" || true
