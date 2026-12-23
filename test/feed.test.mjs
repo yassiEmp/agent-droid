@@ -88,3 +88,16 @@ test("Instagram's comment box (AutoCompleteTextView) counts as a text field", as
   assert.equal(isEditClass("android.widget.EditText"), true);
   assert.equal(isEditClass("android.widget.TextView"), false);
 });
+
+test("scroll never drags over a text field near the bottom (comment box + keyboard)", async () => {
+  const { scrollGesture } = await import("../cli/jev-core.mjs");
+  const nodes = [
+    { b: { x1: 0, y1: 0, x2: 1440, y2: 3040 }, edit: false },
+    { b: { x1: 224, y1: 1512, x2: 1064, y2: 1656 }, edit: true }, // composer above the keyboard
+  ];
+  for (const dir of ["down", "up"]) {
+    const g = scrollGesture(nodes, dir, 0.45);
+    assert.ok(Math.max(g.y1, g.y2) < 1512, `${dir}: drag ends above the field (${g.y1}->${g.y2})`);
+    assert.ok(Math.abs(g.y1 - g.y2) > 300, "still moves the list");
+  }
+});

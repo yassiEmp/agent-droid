@@ -58,6 +58,7 @@ function parseArgs(argv) {
   let timeout; // --timeout: ms for --expect/--gone
   let width; // --width: screenshot max width
   let near; // --near: anchor text that picks one of several same-named targets
+  let every, dir, pages, outcome; // watch/comments/log
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--serial") serial = argv[++i];
     else if (argv[i] === "--remote") remote = argv[++i];
@@ -73,9 +74,13 @@ function parseArgs(argv) {
     else if (argv[i] === "--timeout") timeout = Number(argv[++i]);
     else if (argv[i] === "--width") width = Number(argv[++i]);
     else if (argv[i] === "--near") near = argv[++i];
+    else if (argv[i] === "--every") every = Number(argv[++i]);
+    else if (argv[i] === "--dir") dir = argv[++i];
+    else if (argv[i] === "--pages") pages = Number(argv[++i]);
+    else if (argv[i] === "--outcome") outcome = argv[++i];
     else args.push(argv[i]);
   }
-  return { serial, tag, json, then, remote, token, port, host, expect, gone, timeout, width, near, cmd: args[0], rest: args.slice(1) };
+  return { serial, tag, json, then, remote, token, port, host, expect, gone, timeout, width, near, every, dir, pages, outcome, cmd: args[0], rest: args.slice(1) };
 }
 
 const MAX_NAME = 60; // keep snapshot lines token-cheap on busy screens
@@ -134,6 +139,17 @@ COMMANDS
   read                   Every visible text and icon label in reading order, with
                          coordinates: read posts, articles and chats without a
                          screenshot (snapshot only lists what you can tap).
+  watch [seconds]        Frames from the live screen over time (about 1/s, the
+                         Android cap) + the screen text at each frame, saved to
+                         a folder. Look at a reel's first 2-3 s, decide, keep
+                         watching only if it's on topic. --every ms, --dir D.
+  comments [--pages 3]   Open the comment sheet and page through it: a frame +
+                         text per page (Instagram draws comment text itself, so
+                         read the frames).
+  log '<json>' | -       Append a decision to the dataset (frames, verdict,
+                         comments read, comment written). Prints its id.
+  log --outcome <id> '{"likes":3,"replies":1}'   What that comment earned.
+  dataset                The dataset, one row per decision with its outcome.
   tap <@eN | "text" | X Y>   Tap a ref, a visible-text match, or raw coordinates.
                          --near "anchor": when many share a name (each post's
                          "Like"), take the one under that anchor text.
@@ -378,7 +394,7 @@ async function main() {
     return serveMcp({ explicit });
   }
 
-  const serial = await pickDevice(explicit);
+  const serial = ["log", "dataset"].includes(cmd) ? null : await pickDevice(explicit);
 
   // --then: re-snapshot after an action so the agent sees the result without a
   // second call. Skipped silently if the new screen is mid-animation.
@@ -419,6 +435,39 @@ async function main() {
       const out = await readLogs(serial, { tag, filter: rest[0], tail: rest[1] ? Number(rest[1]) : undefined });
       if (json) console.log(JSON.stringify({ action: "logs", lines: out ? out.split("\n") : [] }));
       else console.log(out);
+      break;
+    }
+    case "watch": {
+      const { watch } = await import("./watch.mjs");
+      const r = await watch(serial, { seconds: Number(rest[0]) || 3, everyMs: opts.every, dir: opts.dir, width: opts.width });
+      if (json) console.log(JSON.stringify(r));
+      else {
+        console.log(`${r.frames.length} frame(s) in ${r.ms}ms → ${r.dir}`);
+        for (const f of r.frames) console.log(`  +${f.atMs}ms ${f.file || "(capture failed: " + f.error + ")"}${f.text.length ? "  | " + f.text.join(" / ").slice(0, 300) : ""}`);
+      }
+      break;
+    }
+    case "comments": {
+      const { comments } = await import("./watch.mjs");
+      const r = await comments(serial, { pages: opts.pages || 3, dir: opts.dir, width: opts.width });
+      if (json) console.log(JSON.stringify(r));
+      else {
+        console.log(`${r.pages.length} page(s) in ${r.ms}ms${r.count ? `, ${r.count} comments on the post` : ""} → ${r.dir}`);
+        for (const p of r.pages) console.log(`  ${p.file}${p.authors.length ? "  | " + p.authors.join(", ") : ""}`);
+      }
+      break;
+    }
+    case "log": {
+      const { logDecision, logOutcome, DATASET } = await import("./watch.mjs");
+      const raw = rest[0] === "-" || (!rest[0] && !opts.outcome) ? readFileSync(0, "utf8") : rest[0] || "{}";
+      const body = JSON.parse(raw);
+      if (opts.outcome) console.log(JSON.stringify(logOutcome(opts.outcome, body)));
+      else console.log(json ? JSON.stringify({ id: logDecision(body), file: DATASET }) : `${logDecision(body)}  (${DATASET})`);
+      break;
+    }
+    case "dataset": {
+      const { readDataset } = await import("./watch.mjs");
+      console.log(JSON.stringify(readDataset(), null, json ? 0 : 2));
       break;
     }
     case "read": {
@@ -496,6 +545,15 @@ async function main() {
     }
     case "act": {
       const step = actStep(rest);
+      // @eN refs come from the last snapshot: turn them into live coordinates
+      // so `act tap @e7 --expect …` works like `tap @e7` (it used to look for
+      // the literal text "@e7").
+      for (const k of ["tap", "press"]) {
+        if (typeof step[k] === "string" && /^@?e\d+$/.test(step[k]) && step[k].startsWith("@")) {
+          const t = await targetFor(serial, [step[k]]);
+          step[k] = [t.cx, t.cy];
+        }
+      }
       if (opts.expect != null || opts.gone != null) {
         step.expect = { ...(opts.expect != null ? { text: opts.expect } : {}), ...(opts.gone != null ? { gone: opts.gone } : {}), ...(opts.timeout ? { timeoutMs: opts.timeout } : {}) };
       }

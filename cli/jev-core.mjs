@@ -223,7 +223,17 @@ export function scrollGesture(nodes, dir, amount) {
   // Drag down the left edge: media carousels and video players in feeds are
   // indented and can swallow a vertical drag that starts on them.
   const x = Math.round(w * 0.08);
-  const top = Math.round(h * (0.5 - a / 2)), bottom = Math.round(h * (0.5 + a / 2));
+  // Never drag over a text field or anything below it. A comment box sits at
+  // the bottom of comment sheets, and the keyboard opens under it: a drag that
+  // starts there focuses the box and the "drag" types keys ("1er 1er").
+  // So the band ends above the lowest-half text field, and the drag fits in it.
+  let floor = Math.round(h * 0.92);
+  for (const n of nodes) if (n.edit && n.b.y1 > h * 0.35 && n.b.y1 - 24 < floor) floor = n.b.y1 - 24;
+  const ceil = Math.round(h * 0.1);
+  const band = Math.max(floor - ceil, 200);
+  const span = Math.round(Math.min(a * h, band * 0.85));
+  const mid = Math.round(ceil + band / 2);
+  const top = Math.max(ceil, mid - Math.round(span / 2)), bottom = Math.min(floor, top + span);
   const ms = Math.round(500 + a * 900);
   switch (dir) {
     case "down": return { x1: x, y1: bottom, x2: x, y2: top, ms };

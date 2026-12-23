@@ -30,6 +30,21 @@ const TOOLS = [
     inputSchema: { type: "object", properties: { query: { type: "string", description: "Only elements whose name contains this" } } },
   },
   {
+    name: "watch",
+    description: "Watch the live screen for a few seconds: frames (about 1 per second, Android's cap) as images plus the screen text at each frame. On a reel: watch 2-3 s, judge if it's on topic, scroll away if not; keep watching if it is. No audio: read burned-in subtitles in the frames.",
+    inputSchema: { type: "object", properties: { seconds: { type: "number" }, everyMs: { type: "number" }, width: { type: "number" } } },
+  },
+  {
+    name: "comments",
+    description: "Open the post's comment sheet (if needed) and page through it: one image per page. Read the top comments and why they work (length, tone, specificity, likes) BEFORE drafting your own.",
+    inputSchema: { type: "object", properties: { pages: { type: "number" } } },
+  },
+  {
+    name: "log",
+    description: "Append a decision to the commenting dataset: {app, topic, post, frames, relevance:{verdict,why}, comments_read, analysis, comment, posted, liked}. Or {outcome:{id, likes, replies}} later.",
+    inputSchema: { type: "object", properties: { record: { type: "object" }, outcome: { type: "object" } } },
+  },
+  {
     name: "read",
     description: "Read the screen as text: every visible text and icon label in reading order with coordinates ([tap] = inside something tappable). Use it to read posts, articles and chats; snapshot only lists tappable elements.",
     inputSchema: { type: "object", properties: {} },
@@ -71,6 +86,28 @@ export async function serveMcp({ explicit } = {}) {
           .filter((r) => !q || (r.name || "").toLowerCase().includes(q))
           .map((r) => `@${r.ref} [${r.type}]${r.name ? ` "${r.name.slice(0, 60)}"` : ""}${r.sig.password ? " [password]" : ""} (${r.cx},${r.cy})`);
         return text(lines.join("\n") || "(no interactive elements)");
+      }
+      case "watch": {
+        const { watch } = await import("./watch.mjs");
+        const r = await watch(await dev(), { seconds: args.seconds || 3, everyMs: args.everyMs, width: args.width || 400 });
+        const content = [{ type: "text", text: `${r.frames.length} frame(s) over ${r.ms}ms, saved in ${r.dir}` }];
+        for (const f of r.frames) {
+          content.push({ type: "text", text: `+${f.atMs}ms: ${f.text.join(" / ").slice(0, 400)}` });
+          if (f.file) content.push({ type: "image", data: readFileSync(f.file).toString("base64"), mimeType: "image/jpeg" });
+        }
+        return { content };
+      }
+      case "comments": {
+        const { comments } = await import("./watch.mjs");
+        const r = await comments(await dev(), { pages: args.pages || 3, width: 540 });
+        const content = [{ type: "text", text: `${r.pages.length} page(s)${r.count ? `, ${r.count} comments on the post` : ""}, saved in ${r.dir}` }];
+        for (const p of r.pages) content.push({ type: "image", data: readFileSync(p.file).toString("base64"), mimeType: "image/jpeg" });
+        return { content };
+      }
+      case "log": {
+        const { logDecision, logOutcome } = await import("./watch.mjs");
+        if (args.outcome) return text(logOutcome(args.outcome.id, args.outcome));
+        return text({ id: logDecision(args.record || {}) });
       }
       case "read": {
         const lines = await readText(await dev());
