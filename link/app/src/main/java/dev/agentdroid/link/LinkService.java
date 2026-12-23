@@ -39,6 +39,7 @@ public class LinkService extends AccessibilityService {
 
   private final Handler main = new Handler(Looper.getMainLooper());
   private final ExecutorService worker = Executors.newSingleThreadExecutor();
+  private final ExecutorService audioWorker = Executors.newSingleThreadExecutor();
   private OkHttpClient http;
   private WebSocket socket;
   private Commands commands;
@@ -88,6 +89,7 @@ public class LinkService extends AccessibilityService {
       }
     }
     worker.shutdownNow();
+    audioWorker.shutdownNow();
     instance = null;
     super.onDestroy();
   }
@@ -192,7 +194,9 @@ public class LinkService extends AccessibilityService {
 
     @Override
     public void onMessage(WebSocket ws, String text) {
-      worker.execute(() -> {
+      // Audio blocks for seconds while it records: give it its own thread so
+      // frames and taps keep flowing while a reel is being listened to.
+      (text.contains("\"method\":\"audio") ? audioWorker : worker).execute(() -> {
         String reply = commands.handle(text);
         if (reply != null) ws.send(reply);
       });

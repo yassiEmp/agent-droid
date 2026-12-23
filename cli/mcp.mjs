@@ -31,8 +31,8 @@ const TOOLS = [
   },
   {
     name: "watch",
-    description: "Watch the live screen for a few seconds: frames (about 1 per second, Android's cap) as images plus the screen text at each frame. On a reel: watch 2-3 s, judge if it's on topic, scroll away if not; keep watching if it is. No audio: read burned-in subtitles in the frames.",
-    inputSchema: { type: "object", properties: { seconds: { type: "number" }, everyMs: { type: "number" }, width: { type: "number" } } },
+    description: "Watch the live screen for a few seconds: frames (about 1 per second, Android's cap) as images plus the screen text at each frame. On a reel: watch 2-3 s, judge if it's on topic, scroll away if not; keep watching if it is. With audio:true it also transcribes what the reel says.",
+    inputSchema: { type: "object", properties: { seconds: { type: "number" }, everyMs: { type: "number" }, width: { type: "number" }, audio: { type: "boolean", description: "Also record and transcribe what the phone plays (app audio, any volume)" } } },
   },
   {
     name: "comments",
@@ -89,8 +89,9 @@ export async function serveMcp({ explicit } = {}) {
       }
       case "watch": {
         const { watch } = await import("./watch.mjs");
-        const r = await watch(await dev(), { seconds: args.seconds || 3, everyMs: args.everyMs, width: args.width || 400 });
+        const r = await watch(await dev(), { seconds: args.seconds || 3, everyMs: args.everyMs, width: args.width || 400, audio: !!args.audio });
         const content = [{ type: "text", text: `${r.frames.length} frame(s) over ${r.ms}ms, saved in ${r.dir}` }];
+        if (r.audio) content.push({ type: "text", text: r.audio.error ? `audio: ${r.audio.error}` : r.audio.silent ? "audio: silent" : `heard: ${r.audio.transcript?.text ?? "(no transcript)"}` });
         for (const f of r.frames) {
           content.push({ type: "text", text: `+${f.atMs}ms: ${f.text.join(" / ").slice(0, 400)}` });
           if (f.file) content.push({ type: "image", data: readFileSync(f.file).toString("base64"), mimeType: "image/jpeg" });

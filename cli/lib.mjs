@@ -493,6 +493,15 @@ export async function screenshot(serial, file, opts = {}) {
   return file;
 }
 
+/** What the phone is playing (app audio, not the mic), as a WAV file. Works
+ *  at any volume, muted included; the volume is never touched. Link mode only. */
+export async function listen(serial, file, ms = 3000) {
+  if (!LINK) throw new Error("audio capture needs the Link app (remote link mode)");
+  const r = await LINK.call(serial, "audio", { ms }, ms + 25000);
+  writeFileSync(file, Buffer.from(r.wav, "base64"));
+  return { file, ms: r.ms, peak: r.peak, silent: r.peak < 200 };
+}
+
 export async function waitFor(serial, needle, timeoutMs = 8000) {
   const deadline = Date.now() + timeoutMs;
   const want = needle.toLowerCase();

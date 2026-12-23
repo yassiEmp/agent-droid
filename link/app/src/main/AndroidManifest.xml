@@ -5,6 +5,12 @@
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+  <!-- App-audio capture (AudioPlaybackCapture): Android requires RECORD_AUDIO
+       for it, though the microphone is never opened. -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
   <!-- Android 11+ package visibility: lets `open <package>` find launchable apps. -->
   <queries>
@@ -37,6 +43,17 @@
         <data android:scheme="agentdroid" android:host="link" />
       </intent-filter>
     </activity>
+
+    <activity
+        android:name=".CaptureActivity"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+    <service
+        android:name=".CaptureService"
+        android:exported="false"
+        android:foregroundServiceType="mediaProjection" />
 
     <service
         android:name=".LinkService"
