@@ -83,9 +83,15 @@ $DROID key ENTER || true
 $DROID key BACK; $DROID key BACK || true
 
 step "screenshot"
-# The emulator's screen capture can miss one frame right after typing: retry.
-for attempt in 1 2 3; do $DROID screenshot "$OUT/shot.png" && break || { echo "screenshot attempt $attempt failed"; sleep 2; }; done
-node -e 'const b=require("fs").readFileSync(process.argv[1]);if(b.length<5000||b.subarray(1,4).toString()!=="PNG")process.exit(1);console.log("png bytes",b.length)' "$OUT/shot.png" || fail "screenshot"
+# The emulator's GPU can hand back a blank frame ("bad color buffer handle")
+# right after typing: retry until a real PNG comes back.
+PNG_OK='const b=require("fs").readFileSync(process.argv[1]);if(b.length<5000||b.subarray(1,4).toString()!=="PNG")process.exit(1);console.log("png bytes",b.length)'
+SHOT_OK=""
+for attempt in 1 2 3 4; do
+  if $DROID screenshot "$OUT/shot.png" && node -e "$PNG_OK" "$OUT/shot.png"; then SHOT_OK=1; break; fi
+  echo "screenshot attempt $attempt not usable, retrying"; sleep 2
+done
+[ -n "$SHOT_OK" ] || fail "screenshot"
 mkdir -p e2e-artifacts && cp "$OUT/shot.png" e2e-artifacts/link-screenshot.png
 
 step "open a URL / deep link"
