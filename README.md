@@ -186,13 +186,26 @@ screen instead of downloading anything:
 Measured on a Galaxy S10+ over the relay: `watch 2.5` → 3 frames in 3.0 s;
 `comments --pages 4` → 10–13 s; typing a 150-character comment ~1.2 s.
 
-**Limits.** Frames come from Android's accessibility screenshot, capped at
-about one per second, and **with no audio**: a talking-head reel without
-burned-in subtitles can only be judged from its caption and visuals. Capturing
-sound needs Android's screen-recording permission (MediaProjection +
-AudioPlaybackCapture), which shows a consent prompt on the phone; it isn't
-built yet. Instagram's like button doesn't expose its state, so check a like on
-a frame (red heart), and don't tap Like twice: the second tap unlikes.
+**Sound.** `watch 3 --audio` (or `listen 5`) records what the phone is
+*playing*, inside Android (AudioPlaybackCapture): not the microphone, so it
+works with the volume down or muted, and the volume is never changed. The
+first time in a session, Android asks to allow capture ("Start now"); the Link
+app answers that prompt itself, and Android shows a "listening to app audio"
+notification while it's allowed. Speech is transcribed by ElevenLabs Scribe
+(`ELEVENLABS_API_KEY`, needs the speech_to_text permission), OpenAI
+(`OPENAI_API_KEY`), or locally with `pip install faster-whisper`
+(`AGENT_DROID_WHISPER=base|small`). Music-only stretches come back as "no
+speech". Needs Link 0.2.0+ and Android 10+. Apps can opt out of capture;
+Instagram reels allow it.
+
+Measured on the S10+: `watch 3 --audio` → 3 frames + 3 s of sound + transcript
+in 5–8 s (local whisper base on CPU).
+
+**Limits.** Frames are capped at about one per second. Instagram's like button
+doesn't expose its state, so check a like on a frame (red heart), and don't tap
+Like twice: the second tap unlikes. After entering reels from the search grid,
+Instagram can keep the *first* reel's labels in the accessibility tree while
+you swipe: trust the frames (and the transcript) for who posted what.
 
 ## Commands
 
@@ -207,6 +220,7 @@ a frame (red heart), and don't tap Like twice: the second tap unlikes.
 | `swipe <up\|down\|left\|right>` | Fast swipe/fling gesture. |
 | `scroll <down\|up> [amount]` | Slow drag, ~`amount` of the screen (default 0.45), no fling. For reading lists and feeds. |
 | `watch [seconds]` | Frames from the live screen (~1/s) + screen text per frame. `--every ms`, `--dir D`. |
+| `watch … --audio`, `listen [s] [file]` | Record + transcribe app audio (any volume). |
 | `comments [--pages N]` | Open the comment sheet and save a frame per page. |
 | `log '<json>'` / `log --outcome <id> '<json>'` / `dataset` | The commenting dataset. |
 | `read` | Visible text and icon labels in reading order, with coordinates. |

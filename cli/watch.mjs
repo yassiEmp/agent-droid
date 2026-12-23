@@ -56,7 +56,15 @@ export async function transcribe(file) {
     const j = await r.json();
     return { text: (j.text || "").trim(), provider: "openai" };
   }
-  return null;
+  // No key: local faster-whisper (pip install faster-whisper), if present.
+  const { spawnSync } = await import("node:child_process");
+  const py = spawnSync("python3", [new URL("./transcribe.py", import.meta.url).pathname, file, process.env.AGENT_DROID_WHISPER || "small"], { encoding: "utf8", timeout: 180000 });
+  if (py.status === 0) {
+    const j = JSON.parse(py.stdout.trim().split("\n").pop());
+    return { text: j.text, language: j.language, speech: j.speech, provider: "faster-whisper" };
+  }
+  if (/No module named/.test(py.stderr || "")) return null;
+  throw new Error(`local transcription failed: ${(py.stderr || "").trim().split("\n").pop()}`);
 }
 
 /** Frames over `seconds`, one every `everyMs` (Android caps it near 1/s).

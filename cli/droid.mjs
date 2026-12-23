@@ -454,7 +454,7 @@ async function main() {
         if (r.audio) {
           const a = r.audio;
           if (a.error) console.log(`  audio: ${a.error}`);
-          else console.log(`  audio: ${a.file} (${a.ms}ms, peak ${a.peak}${a.silent ? ", silent" : ""})${a.transcript?.text ? `\n  heard: ${a.transcript.text}` : a.transcript?.error ? `\n  transcript: ${a.transcript.error}` : a.silent ? "" : "\n  (no transcript: set ELEVENLABS_API_KEY or OPENAI_API_KEY)"}`);
+          else console.log(`  audio: ${a.file} (${a.ms}ms, peak ${a.peak}${a.silent ? ", silent" : ""})${a.transcript?.text ? `\n  heard: ${a.transcript.text}` : a.transcript && !a.transcript.error ? "\n  heard: (no speech: music or sound only)" : a.transcript?.error ? `\n  transcript: ${a.transcript.error}` : a.silent ? "" : "\n  (no transcript: set ELEVENLABS_API_KEY or OPENAI_API_KEY)"}`);
         }
       }
       break;
