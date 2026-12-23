@@ -62,6 +62,10 @@ final class TreeDumper {
 
   private static void node(StringBuilder sb, AccessibilityNodeInfo n, int index, int depth) {
     if (depth > 120) return; // pathological trees
+    // Android serves nodes from a cache that only content-change events keep
+    // fresh. Pagers that recycle views (Instagram reels) left it showing the
+    // first reel's labels after swipes: re-read each node from the app.
+    if (!n.refresh()) return; // gone from the screen
     if (!n.isVisibleToUser()) return; // uiautomator skips invisible nodes too
     Rect r = new Rect();
     n.getBoundsInScreen(r);
