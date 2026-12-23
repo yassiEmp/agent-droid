@@ -162,6 +162,38 @@ preview there, and `screenshot shot.jpg` shows the rest.
 phone, so two agents never interleave taps; reads don't wait. A caller stuck
 behind another run for more than 30 s gets HTTP 409 "phone busy".
 
+## Watching reels, reading comments, and learning from it
+
+For short video (Instagram Reels, X video, TikTok), the model watches the live
+screen instead of downloading anything:
+
+1. **`watch 2.5`**: 2–3 frames over the first seconds, plus the screen text at
+   each frame (author, caption start, comment count). Not on topic, or a
+   "Comment X and I'll DM you" lead magnet? `swipe up` right away.
+2. **On topic:** `watch 6 --every 2000` to see where it goes, then tap the
+   caption and `read` it in full.
+3. **Worth a comment and the thread is alive:** `comments --pages 4` pages
+   through the sheet and saves one frame per page. Instagram draws comment text
+   itself (it isn't in the accessibility tree), so the model reads the frames.
+   Work out why the comments with likes or creator hearts work (length, tone,
+   what they point at) before writing anything.
+4. **Only then draft**, modeled on what works there, type it, post it.
+5. **`log`** the whole decision to `~/.agent-droid/dataset/decisions.jsonl`:
+   what was seen, the verdict and why, the comments read, the comment written.
+   Days later, `log --outcome <id> '{"likes":3,"replies":1}'`. `dataset` prints
+   it all folded, one row per decision: training data for a commenting model.
+
+Measured on a Galaxy S10+ over the relay: `watch 2.5` → 3 frames in 3.0 s;
+`comments --pages 4` → 10–13 s; typing a 150-character comment ~1.2 s.
+
+**Limits.** Frames come from Android's accessibility screenshot, capped at
+about one per second, and **with no audio**: a talking-head reel without
+burned-in subtitles can only be judged from its caption and visuals. Capturing
+sound needs Android's screen-recording permission (MediaProjection +
+AudioPlaybackCapture), which shows a consent prompt on the phone; it isn't
+built yet. Instagram's like button doesn't expose its state, so check a like on
+a frame (red heart), and don't tap Like twice: the second tap unlikes.
+
 ## Commands
 
 | Command | Purpose |
@@ -174,6 +206,9 @@ behind another run for more than 30 s gets HTTP 409 "phone busy".
 | `key <NAME\|code>` | Keyevent: `BACK ENTER TAB HOME DEL SEARCH ESCAPE` or a raw keycode. |
 | `swipe <up\|down\|left\|right>` | Fast swipe/fling gesture. |
 | `scroll <down\|up> [amount]` | Slow drag, ~`amount` of the screen (default 0.45), no fling. For reading lists and feeds. |
+| `watch [seconds]` | Frames from the live screen (~1/s) + screen text per frame. `--every ms`, `--dir D`. |
+| `comments [--pages N]` | Open the comment sheet and save a frame per page. |
+| `log '<json>'` / `log --outcome <id> '<json>'` / `dataset` | The commenting dataset. |
 | `read` | Visible text and icon labels in reading order, with coordinates. |
 | `wait "text" [ms]` | Poll until text appears (default 8000ms). |
 | `current` | Foreground `package/activity`. |

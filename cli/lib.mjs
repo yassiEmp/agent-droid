@@ -165,7 +165,7 @@ function dumpViaInstrumentation(serial) {
   return out.slice(start + DUMP_BEGIN.length, end);
 }
 
-async function dumpXml(serial) {
+export async function dumpXml(serial) {
   if (LINK) return LINK.dumpXml(serial);
   // Instrumentation dumper first (works mid-animation); then the legacy
   // uiautomator transports, which silently return empty when the UI isn't idle
