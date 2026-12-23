@@ -162,6 +162,10 @@ preview there, and `screenshot shot.jpg` shows the rest.
 phone, so two agents never interleave taps; reads don't wait. A caller stuck
 behind another run for more than 30 s gets HTTP 409 "phone busy".
 
+### Human-like typing in social apps
+
+When the app in front is a social app (Instagram, X, TikTok, Facebook, LinkedIn, Threads, Reddit, YouTube…), `type` goes key by key with an uneven rhythm and a few short pauses, about 10–15 s for a comment. Every other app gets the text pasted at once. Force it with `AGENT_DROID_HUMAN_TYPING=1`, or turn it off with `=0`.
+
 ## Watching reels, reading comments, and learning from it
 
 For short video (Instagram Reels, X video, TikTok), the model watches the live

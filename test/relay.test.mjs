@@ -94,7 +94,7 @@ test("link mode: relay + fake phone + real CLI", async (t) => {
   assert.equal(r.code, 0, r.stderr);
   assert.deepEqual(
     calls.map((c) => c.method),
-    ["dump", "tap", "clear", "type"],
+    ["dump", "tap", "clear", "current", "type"], // current: not a social app → one paste
   );
   assert.equal(calls.at(-1).params.text, "café ✓ émoji 🙂");
 

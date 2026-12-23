@@ -424,9 +424,62 @@ export async function clearFocused(serial, approxLen = 60) {
   adbRaw(serial, ["shell", "input", "keyevent", String(KEYS.MOVE_END), ...dels.map(String)]);
 }
 
+// Social apps get human typing: key by key, ~10-15 s per comment, uneven
+// rhythm with micro-pauses. Everywhere else text is pasted at once.
+export const SOCIAL_APPS = [
+  "com.instagram.android", "com.instagram.barcelona", // Threads
+  "com.twitter.android", "com.zhiliaoapp.musically", "com.ss.android.ugc.trill", // X, TikTok
+  "com.facebook.katana", "com.facebook.lite", "com.linkedin.android", "com.reddit.frontpage",
+  "com.snapchat.android", "com.pinterest", "com.google.android.youtube", "tv.twitch.android.app",
+  "org.telegram.messenger", "com.discord", "com.bsky.app",
+];
+export function isSocialApp(focus) {
+  const pkg = String(focus || "").split("/")[0];
+  return SOCIAL_APPS.some((p) => pkg === p || pkg.startsWith(p + "."));
+}
+
+/** When each character lands, in ms from the start. Total 10-15 s for a
+ *  typical comment (scaled down for short text, never under ~70 ms a char);
+ *  longer gaps after spaces and punctuation, and a few "thinking" pauses. */
+export function typingPlan(text, rand = Math.random) {
+  const chars = [...text];
+  const w = chars.map((c, i) => {
+    let x = 0.6 + rand() * 0.8;
+    if (c === " ") x *= 1.4;
+    if (/[.,!?;:]/.test(chars[i - 1] || "")) x *= 2.5;
+    if (rand() < 0.04) x += 4 + rand() * 6; // micro-pause: 0.4-1.2 s
+    return x;
+  });
+  const sum = w.reduce((a, b) => a + b, 0);
+  const total = Math.max(chars.length * 70, Math.min(10000 + rand() * 5000, chars.length * 220));
+  let t = 0;
+  return chars.map((c, i) => ({ c, at: Math.round((t += (w[i] / sum) * total)) }));
+}
+
+async function humanType(serial, text) {
+  const plan = typingPlan(text);
+  const t0 = Date.now();
+  // Each call to the phone takes ~100-200 ms over the relay: when the round
+  // trip falls behind the plan, the keys that are due go together (a fast
+  // burst), so the whole comment still lands in 10-15 s.
+  for (let i = 0; i < plan.length; ) {
+    const wait = t0 + plan[i].at - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    let j = i + 1;
+    while (j < plan.length && t0 + plan[j].at <= Date.now() && j - i < 4) j++;
+    await LINK.call(serial, "type", { text: plan.slice(i, j).map((x) => x.c).join("") });
+    i = j;
+  }
+  return { human: true, ms: Date.now() - t0 };
+}
+
 export async function typeText(serial, text) {
   // Link sets the text through accessibility, so any Unicode (accents, emoji) works.
-  if (LINK) return LINK.call(serial, "type", { text });
+  if (LINK) {
+    const env = process.env.AGENT_DROID_HUMAN_TYPING;
+    const human = env === "1" || (env !== "0" && text.length > 1 && isSocialApp(await currentFocus(serial)));
+    return human ? humanType(serial, text) : LINK.call(serial, "type", { text });
+  }
   // adb `input text` treats spaces specially → encode as %s. Args are passed
   // argv-style (no shell), so no further quoting needed for ASCII payloads.
   adbRaw(serial, ["shell", "input", "text", text.replace(/ /g, "%s")]);
