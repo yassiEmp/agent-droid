@@ -203,9 +203,10 @@ in 5–8 s (local whisper base on CPU).
 
 **Limits.** Frames are capped at about one per second. Instagram's like button
 doesn't expose its state, so check a like on a frame (red heart), and don't tap
-Like twice: the second tap unlikes. After entering reels from the search grid,
-Instagram can keep the *first* reel's labels in the accessibility tree while
-you swipe: trust the frames (and the transcript) for who posted what.
+Like twice: the second tap unlikes. Instagram's feed view can start muted
+inside the app ("Turn sound on"): tap it; that's Instagram's own toggle, the
+phone volume stays down. Link 0.2.1+ re-reads the screen fresh on every
+snapshot (older versions could show the first reel's author after swipes).
 
 ## Commands
 
