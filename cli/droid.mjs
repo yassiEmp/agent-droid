@@ -58,7 +58,7 @@ function parseArgs(argv) {
   let timeout; // --timeout: ms for --expect/--gone
   let width; // --width: screenshot max width
   let near; // --near: anchor text that picks one of several same-named targets
-  let every, dir, pages, outcome; // watch/comments/log
+  let every, dir, pages, outcome, audio = false; // watch/comments/log
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--serial") serial = argv[++i];
     else if (argv[i] === "--remote") remote = argv[++i];
@@ -75,12 +75,13 @@ function parseArgs(argv) {
     else if (argv[i] === "--width") width = Number(argv[++i]);
     else if (argv[i] === "--near") near = argv[++i];
     else if (argv[i] === "--every") every = Number(argv[++i]);
+    else if (argv[i] === "--audio") audio = true;
     else if (argv[i] === "--dir") dir = argv[++i];
     else if (argv[i] === "--pages") pages = Number(argv[++i]);
     else if (argv[i] === "--outcome") outcome = argv[++i];
     else args.push(argv[i]);
   }
-  return { serial, tag, json, then, remote, token, port, host, expect, gone, timeout, width, near, every, dir, pages, outcome, cmd: args[0], rest: args.slice(1) };
+  return { serial, tag, json, then, remote, token, port, host, expect, gone, timeout, width, near, every, dir, pages, outcome, audio, cmd: args[0], rest: args.slice(1) };
 }
 
 const MAX_NAME = 60; // keep snapshot lines token-cheap on busy screens
@@ -143,6 +144,12 @@ COMMANDS
                          Android cap) + the screen text at each frame, saved to
                          a folder. Look at a reel's first 2-3 s, decide, keep
                          watching only if it's on topic. --every ms, --dir D.
+  watch ... --audio      Also record what the phone plays over those seconds
+                         (app audio, not the mic: any volume, muted included,
+                         volume never changed) and transcribe it.
+  listen [seconds] [file.wav]  Record app audio + transcribe (ELEVENLABS_API_KEY
+                         or OPENAI_API_KEY). First use: Android asks to allow
+                         capture once per session; Link answers it itself.
   comments [--pages 3]   Open the comment sheet and page through it: a frame +
                          text per page (Instagram draws comment text itself, so
                          read the frames).
@@ -439,12 +446,27 @@ async function main() {
     }
     case "watch": {
       const { watch } = await import("./watch.mjs");
-      const r = await watch(serial, { seconds: Number(rest[0]) || 3, everyMs: opts.every, dir: opts.dir, width: opts.width });
+      const r = await watch(serial, { seconds: Number(rest[0]) || 3, everyMs: opts.every, dir: opts.dir, width: opts.width, audio: opts.audio });
       if (json) console.log(JSON.stringify(r));
       else {
         console.log(`${r.frames.length} frame(s) in ${r.ms}ms → ${r.dir}`);
         for (const f of r.frames) console.log(`  +${f.atMs}ms ${f.file || "(capture failed: " + f.error + ")"}${f.text.length ? "  | " + f.text.join(" / ").slice(0, 300) : ""}`);
+        if (r.audio) {
+          const a = r.audio;
+          if (a.error) console.log(`  audio: ${a.error}`);
+          else console.log(`  audio: ${a.file} (${a.ms}ms, peak ${a.peak}${a.silent ? ", silent" : ""})${a.transcript?.text ? `\n  heard: ${a.transcript.text}` : a.transcript && !a.transcript.error ? "\n  heard: (no speech: music or sound only)" : a.transcript?.error ? `\n  transcript: ${a.transcript.error}` : a.silent ? "" : "\n  (no transcript: set ELEVENLABS_API_KEY or OPENAI_API_KEY)"}`);
+        }
       }
+      break;
+    }
+    case "listen": {
+      const { listen } = await import("./lib.mjs");
+      const { transcribe } = await import("./watch.mjs");
+      const file = rest[1] || "droid-audio.wav";
+      const a = await listen(serial, file, Math.round((Number(rest[0]) || 5) * 1000));
+      const t = a.silent ? null : await transcribe(file).catch((e) => ({ error: e.message }));
+      if (json) console.log(JSON.stringify({ ...a, transcript: t }));
+      else console.log(`${file} (${a.ms}ms, peak ${a.peak}${a.silent ? ", silent: nothing playing, or the app blocks capture" : ""})${t?.text ? "\nheard: " + t.text : ""}`);
       break;
     }
     case "comments": {

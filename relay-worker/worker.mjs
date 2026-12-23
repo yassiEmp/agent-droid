@@ -154,7 +154,8 @@ export class Relay extends DurableObject {
       try { body = JSON.parse((await req.text()) || "{}"); } catch { return json(400, { error: "bad json" }); }
       if (!body.method) return json(400, { error: "method required" });
       const t0 = Date.now();
-      const READS = ["ping", "info", "dump", "current", "screenshot"];
+      // audio records for seconds while frames are taken: never behind the lock.
+      const READS = ["ping", "info", "dump", "current", "screenshot", "audio", "audioStatus"];
       try {
         const run = () => this.callSafe(body.device, body.method, body.params || {}, body.timeoutMs);
         const reply = READS.includes(body.method) ? await run() : await this.withLock(body.device, Number(body.lockWaitMs) || 30000, run);

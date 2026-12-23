@@ -84,6 +84,8 @@ final class Commands {
       case "screenshot": return screenshot(p);
       case "open": return open(p.getString("target"));
       case "wake": return wake();
+      case "audio": return AudioCapture.record(svc, p.optInt("ms", 3000));
+      case "audioStatus": return AudioCapture.status();
       default: throw new IllegalArgumentException("unknown command \"" + method + "\" (update agent-droid Link?)");
     }
   }
