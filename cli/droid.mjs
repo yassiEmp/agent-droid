@@ -40,6 +40,9 @@ import {
   scroll,
 } from "./lib.mjs";
 import { readFileSync } from "node:fs";
+
+// --human on plain tap/type: land a few px off-centre, like a finger.
+const jitterXY = (t) => ({ cx: Math.round(t.cx + (Math.random() * 2 - 1) * 8), cy: Math.round(t.cy + (Math.random() * 2 - 1) * 6) });
 import { parseRemote, makeLink, connectAdb, pairAdb, enableTcpip } from "./remote.mjs";
 import { startRelay, resolveToken, localAddresses, linkUri, DEFAULT_PORT } from "./relay.mjs";
 
@@ -81,7 +84,12 @@ function parseArgs(argv) {
     else if (argv[i] === "--dir") dir = argv[++i];
     else if (argv[i] === "--pages") pages = Number(argv[++i]);
     else if (argv[i] === "--outcome") outcome = argv[++i];
+    else if (argv[i] === "--help" || argv[i] === "-h") args.push("help");
+    else if (/^--[a-z]/i.test(argv[i])) throw Object.assign(new Error(`unknown flag ${argv[i]} (see agent-droid --help)`), { code: "USAGE" });
     else args.push(argv[i]);
+  }
+  for (const [k, v] of Object.entries({ timeout, width, every, pages, port })) {
+    if (v !== undefined && !Number.isFinite(v)) throw Object.assign(new Error(`--${k} needs a number`), { code: "USAGE" });
   }
   return { serial, tag, json, then, remote, token, port, host, expect, gone, timeout, width, near, every, dir, pages, outcome, audio, human, cmd: args[0], rest: args.slice(1) };
 }
@@ -188,13 +196,17 @@ FAST MODE + JEV ("the LLM reasons, Jev acts quick")
                          Steps: {tap:"text"|[x,y]} {type:"..",into:".."} {key:"BACK"}
                          {swipe:"up"} {scroll:"down",amount:.45}
                          {scrollTo:"text",dir:"down",max:8} {open:"pkg|url"} {press:..} {wait:"text"}
-                         {gone:"text"} {sleep:ms} {wake:true}; any step: expect:"text"
+                         {gone:"text"} {sleep:ms} {wake:true}
+                         {dwell:[5000,15000]} (watch a random time)
+                         {repeat:10, steps:[…], continueOnFail?} (one call per warm-up)
+                         Step opts: verify:false (no dead-tap check), retry:true|false
+                         (likes/follows are never auto-retried). Any step: expect:"text"
                          ; tap/press/type-into take near:"anchor text", and so
                          does expect: {text:"Undo Like",near:"post text"}
                          or expect:{text,gone,app,timeoutMs}.
   screenshot shot.jpg    A .jpg name gives a fast small JPEG (720 px; --width N).
-  mcp                    Run as an MCP server over stdio (tools: snapshot, act, jev,
-                         screenshot, devices). One warm process = fastest path.
+  mcp                    Run as an MCP server over stdio (tools: devices, snapshot, read, act, jev,
+                         watch, comments, log, screenshot). One warm process = fastest path.
 
 REMOTE MODE (same commands, phone anywhere: Wi-Fi or 4G, no cable)
   relay [--port 8790] [--host 0.0.0.0] [--token T]
@@ -225,6 +237,8 @@ FLAGS
   --local                Ignore AGENT_DROID_REMOTE for this call.
   --tag <T>              logcat tag for \`logs\` (default ReactNativeJS; '*' = all).
   --json                 Machine-readable output (no human text) — for agents.
+                         Errors: {ok:false,error,code}. Exit 0 ok, 1 error/usage,
+                         2 a plan step failed (act/jev).
   --human                act/jev: taps land at a slightly different spot inside the
                          element each time and steps are spaced like a person reading
                          (0.3-2.6 s). Use it in social apps. Env: AGENT_DROID_HUMAN=1.
@@ -506,7 +520,7 @@ async function main() {
     }
     case "tap": {
       const t = await targetFor(serial, rest, opts.near);
-      await tap(serial, t);
+      await tap(serial, opts.human ? { ...t, ...jitterXY(t) } : t);
       const label = t.ref ? `@${t.ref}${t.name ? ` "${trim(t.name)}"` : ""} ` : "";
       emit(json, `tapped ${label}(${t.cx},${t.cy})${t.stale ? " [stale: used cached coords]" : ""}`, {
         action: "tap",
@@ -522,8 +536,8 @@ async function main() {
     case "type": {
       const target = rest[0];
       const text = rest.slice(1).join(" ");
-      const t = await targetFor(serial, [target]);
-      await tap(serial, t); // focus
+      const t = await targetFor(serial, [target], opts.near);
+      await tap(serial, opts.human ? { ...t, ...jitterXY(t) } : t); // focus
       await new Promise((r) => setTimeout(r, 400));
       await clearFocused(serial);
       await typeText(serial, text);
@@ -618,12 +632,14 @@ async function main() {
       break;
     }
     default:
-      console.log(`unknown command "${cmd}". Run \`agent-droid --help\` for the command list.`);
-      process.exitCode = 1;
+      throw Object.assign(new Error(`unknown command "${cmd}". Run \`agent-droid --help\` for the command list.`), { code: "USAGE" });
   }
 }
 
-main().catch((e) => {
-  console.error(`agent-droid error: ${e.message}`);
+main().catch(async (e) => {
+  const { errorCode } = await import("./jev-core.mjs");
+  const code = e.code && /^[A-Z_]+$/.test(e.code) ? e.code : errorCode(e.message);
+  if (process.argv.includes("--json")) console.log(JSON.stringify({ ok: false, error: e.message, code }));
+  else console.error(`agent-droid error [${code}]: ${e.message}`);
   process.exitCode = 1;
 });

@@ -621,6 +621,7 @@ export async function runJev(serial, steps, opts = {}) {
       case "swipe": p.x1 != null ? adbRaw(serial, ["shell", "input", "swipe", String(p.x1), String(p.y1), String(p.x2), String(p.y2), String(p.ms || 300)]) : await swipe(serial, p.dir); break;
       case "open": await openTarget(serial, p.target); break;
       case "wake": await wake(serial); break;
+      case "clear": await clearFocused(serial); break;
       case "current": return { ok: true, result: await currentFocus(serial) };
       default: throw new Error(`unknown step method ${m}`);
     }
