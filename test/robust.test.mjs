@@ -48,7 +48,7 @@ test("findInterruption ignores a normal screen with a Cancel button and no promp
 test("a tap that changed nothing is retried once", async () => {
   const { call, taps } = fakePhone([FEED]); // screen never changes
   const call2 = async (m, p) => (m === "tap" ? (taps.push(p), { ok: true }) : call(m, p));
-  const r = await runPlan(call2, [{ tap: "Search" }], { screenOnFail: false });
+  const r = await runPlan(call2, [{ tap: "Search" }, { swipe: "up" }], { screenOnFail: false });
   assert.equal(r.ok, true);
   assert.equal(taps.length, 2);
   assert.match(r.steps[0].note, /retried/);
@@ -57,7 +57,7 @@ test("a tap that changed nothing is retried once", async () => {
 test("a tap that changed the screen is not repeated", async () => {
   const OTHER = H(n({ text: "Search results", b: "[0,100][1040,200]" }));
   const { call, taps } = fakePhone([FEED, OTHER]);
-  const r = await runPlan(call, [{ tap: "Search" }], { screenOnFail: false });
+  const r = await runPlan(call, [{ tap: "Search" }, { swipe: "up" }], { screenOnFail: false });
   assert.equal(r.ok, true);
   assert.equal(taps.length, 1);
 });
@@ -124,6 +124,6 @@ test("a caption that merely contains 'like' is still verified (only toggle butto
   const S = H(n({ text: "I'd like a permis", b: "[0,500][1000,600]" }));
   const taps = [];
   const call = async (m, p) => (m === "tap" ? (taps.push(p), { ok: true }) : m === "dump" ? { ok: true, result: S } : { ok: true });
-  const r = await runPlan(call, [{ wait: "I'd like" }, { tap: "I'd like a permis" }], { screenOnFail: false });
+  const r = await runPlan(call, [{ wait: "I'd like" }, { tap: "I'd like a permis" }, { swipe: "up" }], { screenOnFail: false });
   assert.equal(taps.length, 2);
 });

@@ -419,14 +419,15 @@ export async function runPlan(call, steps, opts = {}) {
           const n = await pointFor(step.tap, step.near);
           // Toggles are never retried, so checking them is pure cost.
           const toggle = step.retry !== true && [n.name, Array.isArray(step.tap) ? "" : step.tap].some((x) => x && String(x).length <= 24 && TOGGLE.test(String(x).trim()));
-          const before = verifyTaps && step.verify !== false && !step.expect && !toggle && cache ? screenSig(cache) : null;
+          const last = i === steps.length - 1 || /^(open|key|sleep)$/.test(Object.keys(steps[i + 1] || {})[0] || "");
+          const before = verifyTaps && step.verify !== false && !step.expect && !toggle && !last && cache ? screenSig(cache) : null;
           const pt = human ? jitterPoint(n) : { x: n.cx, y: n.cy };
           await rpc("tap", pt);
           note = n.name ? `"${n.name}" (${pt.x},${pt.y})` : `(${pt.x},${pt.y})`;
           if (before != null) {
             // Did anything happen? Look twice (animations, slow apps) before retrying once.
             let same = true;
-            for (let k = 0; k < 2 && same; k++) { await sleep(k ? 400 : 250); after = await dump(); same = screenSig(after) === before; }
+            for (let k = 0; k < 2 && same; k++) { if (k) await sleep(400); after = await dump(); same = screenSig(after) === before; }
             if (same && step.retry !== false) {
               await rpc("tap", human ? jitterPoint(n) : { x: n.cx, y: n.cy }); after = null; note += " (retried: first tap changed nothing)";
             } else if (same) note += " (screen unchanged; toggle not retried)";
@@ -443,7 +444,6 @@ export async function runPlan(call, steps, opts = {}) {
           if (step.into != null) {
             const n = await pointFor(step.into, step.near);
             await rpc("tap", human ? jitterPoint(n) : { x: n.cx, y: n.cy });
-            await sleep(250);
             // A reply box can still hold an old draft: start clean unless told not to.
             if (step.clear !== false) { try { await rpc("clear"); } catch { /* older phones: append */ } }
           }
@@ -513,15 +513,15 @@ export async function runPlan(call, steps, opts = {}) {
         case "repeat": {
           // {repeat: N, steps:[…]}: run the inner plan N times (≤ 50), stop at the first failure.
           const times = Math.min(Math.max(Number(step.repeat) || 1, 1), 50);
-          let done = 0;
-          for (; done < times; done++) {
+          let okN = 0;
+          const errs = [];
+          for (let k = 0; k < times; k++) {
             const r = await runPlan(call, step.steps || [], { ...opts, screenOnFail: false });
-            if (!r.ok) {
-              if (step.continueOnFail) continue;
-              throw new Error(`repeat ${done + 1}/${times}: ${r.error}`);
-            }
+            if (r.ok) { okN++; continue; }
+            errs.push(`#${k + 1}: ${r.error}`);
+            if (!step.continueOnFail) throw new Error(`repeat ${k + 1}/${times}: ${r.error}`);
           }
-          note = `${done}x`;
+          note = `${okN}x${errs.length ? `, ${errs.length} failed (${errs.slice(0, 3).join("; ")})` : ""}`;
           break;
         }
         default:
