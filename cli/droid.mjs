@@ -84,6 +84,7 @@ function parseArgs(argv) {
     else if (argv[i] === "--dir") dir = argv[++i];
     else if (argv[i] === "--pages") pages = Number(argv[++i]);
     else if (argv[i] === "--outcome") outcome = argv[++i];
+    else if (argv[i] === "--help" || argv[i] === "-h") args.push("help");
     else if (/^--[a-z]/i.test(argv[i])) throw Object.assign(new Error(`unknown flag ${argv[i]} (see agent-droid --help)`), { code: "USAGE" });
     else args.push(argv[i]);
   }
@@ -236,6 +237,8 @@ FLAGS
   --local                Ignore AGENT_DROID_REMOTE for this call.
   --tag <T>              logcat tag for \`logs\` (default ReactNativeJS; '*' = all).
   --json                 Machine-readable output (no human text) — for agents.
+                         Errors: {ok:false,error,code}. Exit 0 ok, 1 error/usage,
+                         2 a plan step failed (act/jev).
   --human                act/jev: taps land at a slightly different spot inside the
                          element each time and steps are spaced like a person reading
                          (0.3-2.6 s). Use it in social apps. Env: AGENT_DROID_HUMAN=1.

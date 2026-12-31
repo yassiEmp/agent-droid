@@ -213,7 +213,7 @@ const ACTIONS = ["tap", "press", "type", "key", "swipe", "scroll", "scrollTo", "
 
 // Toggles (like, follow, save…) may not show their state in the tree: a
 // second tap would undo the first. Never auto-retry these.
-const TOGGLE = /like|heart|j.aime|follow|abonn|save|enregistr|bookmark|subscribe|upvote|clap|repost|retweet/i;
+const TOGGLE = /^(un)?(like|liked|heart|j.aime|follow|s.abonner|abonn\S*|save|saved|enregistr\S*|bookmark|subscribe|upvote|clap|repost|retweet)\b/i;
 
 /** Machine-readable class of a step error, for agents. */
 export function errorCode(msg) {
@@ -418,7 +418,7 @@ export async function runPlan(call, steps, opts = {}) {
         case "tap": {
           const n = await pointFor(step.tap, step.near);
           // Toggles are never retried, so checking them is pure cost.
-          const toggle = step.retry !== true && TOGGLE.test(`${n.name || ""} ${Array.isArray(step.tap) ? "" : step.tap}`);
+          const toggle = step.retry !== true && [n.name, Array.isArray(step.tap) ? "" : step.tap].some((x) => x && String(x).length <= 24 && TOGGLE.test(String(x).trim()));
           const before = verifyTaps && step.verify !== false && !step.expect && !toggle && cache ? screenSig(cache) : null;
           const pt = human ? jitterPoint(n) : { x: n.cx, y: n.cy };
           await rpc("tap", pt);
@@ -427,8 +427,8 @@ export async function runPlan(call, steps, opts = {}) {
             // Did anything happen? Look twice (animations, slow apps) before retrying once.
             let same = true;
             for (let k = 0; k < 2 && same; k++) { await sleep(k ? 400 : 250); after = await dump(); same = screenSig(after) === before; }
-            if (same && (step.retry === true || (step.retry !== false && !TOGGLE.test(`${n.name || ""} ${step.tap}`)))) {
-              await rpc("tap", { x: n.cx, y: n.cy }); after = null; note += " (retried: first tap changed nothing)";
+            if (same && step.retry !== false) {
+              await rpc("tap", human ? jitterPoint(n) : { x: n.cx, y: n.cy }); after = null; note += " (retried: first tap changed nothing)";
             } else if (same) note += " (screen unchanged; toggle not retried)";
           }
           break;
@@ -442,8 +442,10 @@ export async function runPlan(call, steps, opts = {}) {
         case "type": {
           if (step.into != null) {
             const n = await pointFor(step.into, step.near);
-            await rpc("tap", { x: n.cx, y: n.cy });
+            await rpc("tap", human ? jitterPoint(n) : { x: n.cx, y: n.cy });
             await sleep(250);
+            // A reply box can still hold an old draft: start clean unless told not to.
+            if (step.clear !== false) { try { await rpc("clear"); } catch { /* older phones: append */ } }
           }
           await rpc("type", { text: String(step.type) });
           note = `"${String(step.type).slice(0, 40)}"`;

@@ -112,3 +112,18 @@ test("failed steps carry a machine-readable code", async () => {
   const r = await runPlan(call, [{ tap: "Nope" }], { screenOnFail: false });
   assert.equal(r.code, "NOT_FOUND");
 });
+
+test("--help works (it is not an unknown flag)", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const r = spawnSync(process.execPath, [new URL("../cli/droid.mjs", import.meta.url).pathname, "--help"], { encoding: "utf8" });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /agent-droid/);
+});
+
+test("a caption that merely contains 'like' is still verified (only toggle buttons are exempt)", async () => {
+  const S = H(n({ text: "I'd like a permis", b: "[0,500][1000,600]" }));
+  const taps = [];
+  const call = async (m, p) => (m === "tap" ? (taps.push(p), { ok: true }) : m === "dump" ? { ok: true, result: S } : { ok: true });
+  const r = await runPlan(call, [{ wait: "I'd like" }, { tap: "I'd like a permis" }], { screenOnFail: false });
+  assert.equal(taps.length, 2);
+});
