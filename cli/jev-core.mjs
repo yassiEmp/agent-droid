@@ -209,7 +209,23 @@ export function compactScreen(nodes, app) {
   return { app: app || (nodes[0] && nodes[0].pkg) || "unknown", refs };
 }
 
-const ACTIONS = ["tap", "press", "type", "key", "swipe", "scroll", "scrollTo", "open", "wake", "sleep", "wait", "gone"];
+const ACTIONS = ["tap", "press", "type", "key", "swipe", "scroll", "scrollTo", "open", "wake", "sleep", "dwell", "repeat", "wait", "gone"];
+
+// Toggles (like, follow, save…) may not show their state in the tree: a
+// second tap would undo the first. Never auto-retry these.
+const TOGGLE = /like|heart|j.aime|follow|abonn|save|enregistr|bookmark|subscribe|upvote|clap|repost|retweet/i;
+
+/** Machine-readable class of a step error, for agents. */
+export function errorCode(msg) {
+  const m = String(msg || "");
+  if (/SCREEN_LOCKED|empty screen/.test(m)) return "SCREEN_LOCKED";
+  if (/did not appear/.test(m)) return "TEXT_IGNORED";
+  if (/nothing (on screen )?match|not found after/.test(m)) return "NOT_FOUND";
+  if (/expected .* not seen within|did not answer/.test(m)) return "TIMEOUT";
+  if (/disconnected|No phone/i.test(m)) return "NO_DEVICE";
+  if (/step has no action|must be|usage/i.test(m)) return "USAGE";
+  return "ERROR";
+}
 
 // A controlled scroll: a slow drag (no fling), so one call moves the content
 // by about `amount` of the screen height and stops. A fast swipe flings: on a
@@ -369,8 +385,10 @@ export async function runPlan(call, steps, opts = {}) {
   };
   const check = async (exp) => {
     const deadline = Date.now() + (Number(exp.timeoutMs) || DEFAULT_EXPECT_MS);
+    let first = cache;
     for (;;) {
-      const nodes = await dump();
+      const nodes = first || (await dump());
+      first = null;
       let app = null;
       if (exp.app) app = String((await rpc("current")) || "");
       const okText = exp.text == null || (exp.near ? hasTextNear(nodes, exp.text, exp.near, exp.within) : hasText(nodes, exp.text));
@@ -392,21 +410,26 @@ export async function runPlan(call, steps, opts = {}) {
     const step = steps[i];
     const s0 = Date.now();
     let kind = "?";
+    let after = null;
     try {
       kind = stepKind(step);
       let note = "";
       switch (kind) {
         case "tap": {
           const n = await pointFor(step.tap, step.near);
-          const before = verifyTaps && !step.expect && cache ? screenSig(cache) : null;
+          // Toggles are never retried, so checking them is pure cost.
+          const toggle = step.retry !== true && TOGGLE.test(`${n.name || ""} ${Array.isArray(step.tap) ? "" : step.tap}`);
+          const before = verifyTaps && step.verify !== false && !step.expect && !toggle && cache ? screenSig(cache) : null;
           const pt = human ? jitterPoint(n) : { x: n.cx, y: n.cy };
           await rpc("tap", pt);
           note = n.name ? `"${n.name}" (${pt.x},${pt.y})` : `(${pt.x},${pt.y})`;
           if (before != null) {
             // Did anything happen? Look twice (animations, slow apps) before retrying once.
             let same = true;
-            for (let k = 0; k < 2 && same; k++) { await sleep(k ? 600 : 350); same = screenSig(await dump()) === before; }
-            if (same) { await rpc("tap", { x: n.cx, y: n.cy }); note += " (retried: first tap changed nothing)"; }
+            for (let k = 0; k < 2 && same; k++) { await sleep(k ? 400 : 250); after = await dump(); same = screenSig(after) === before; }
+            if (same && (step.retry === true || (step.retry !== false && !TOGGLE.test(`${n.name || ""} ${step.tap}`)))) {
+              await rpc("tap", { x: n.cx, y: n.cy }); after = null; note += " (retried: first tap changed nothing)";
+            } else if (same) note += " (screen unchanged; toggle not retried)";
           }
           break;
         }
@@ -431,7 +454,7 @@ export async function runPlan(call, steps, opts = {}) {
             let seen = false;
             for (let k = 0; k < 3 && !seen; k++) {
               if (k) await sleep(300);
-              const nodes = await dump();
+              const nodes = (after = await dump());
               seen = nodes.some((x) => !x.password && x.text && x.text.replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\s+/g, " ").includes(probe)) || nodes.some((x) => x.password);
             }
             if (!seen) throw new Error(`typed text did not appear in the field ("${probe}…"); this field ignores accessibility input — try tapping it first, or another input path`);
@@ -447,7 +470,7 @@ export async function runPlan(call, steps, opts = {}) {
         case "scroll": {
           const g = scrollGesture(await fresh(), String(step.scroll), step.amount);
           await rpc("swipe", g, g.ms + 4000);
-          await sleep(250); // let the list settle before the next read
+          await sleep(120); // let the list settle before the next read
           note = `${step.scroll} ${Math.abs(g.y2 - g.y1)}px`;
           break;
         }
@@ -477,17 +500,40 @@ export async function runPlan(call, steps, opts = {}) {
         case "sleep":
           await sleep(Math.min(Number(step.sleep) || 0, 10000));
           break;
+        case "dwell": {
+          // Watch like a person: a random time in [min,max] ms (default 5-15 s), capped at 60 s.
+          const [lo, hi] = Array.isArray(step.dwell) ? step.dwell.map(Number) : [Number(step.dwell) || 5000, Number(step.dwell) || 15000];
+          const ms = Math.min(Math.round(lo + Math.random() * Math.max(hi - lo, 0)), 60000);
+          await sleep(ms);
+          note = `${ms}ms`;
+          break;
+        }
+        case "repeat": {
+          // {repeat: N, steps:[…]}: run the inner plan N times (≤ 50), stop at the first failure.
+          const times = Math.min(Math.max(Number(step.repeat) || 1, 1), 50);
+          let done = 0;
+          for (; done < times; done++) {
+            const r = await runPlan(call, step.steps || [], { ...opts, screenOnFail: false });
+            if (!r.ok) {
+              if (step.continueOnFail) continue;
+              throw new Error(`repeat ${done + 1}/${times}: ${r.error}`);
+            }
+          }
+          note = `${done}x`;
+          break;
+        }
         default:
           break; // wait / gone are pure checks
       }
-      if (kind !== "wait" && kind !== "gone" && kind !== "scrollTo") cache = null; // the screen may have changed
+      if (kind !== "wait" && kind !== "gone" && kind !== "scrollTo") cache = after; // a verify dump is the fresh screen; otherwise re-read
+      if (kind === "wait" || kind === "gone") cache = null; // a check always reads the live screen
       const exp = normExpect(step, kind);
       if (exp) await check(exp);
       if (dismissed.length) note = `${note ? note + " " : ""}(dismissed prompt: ${dismissed.splice(0).join(", ")})`;
       results.push({ i, do: kind, ok: true, ms: Date.now() - s0, ...(note ? { note } : {}) });
       if (human && i < steps.length - 1 && kind !== "sleep") await sleep(humanPause());
     } catch (e) {
-      results.push({ i, do: kind, ok: false, ms: Date.now() - s0, error: e.message });
+      results.push({ i, do: kind, ok: false, ms: Date.now() - s0, error: e.message, code: errorCode(e.message) });
       let screen = null;
       if (opts.screenOnFail !== false) {
         try {
@@ -497,7 +543,7 @@ export async function runPlan(call, steps, opts = {}) {
           screen = compactScreen(nodes, app);
         } catch { /* screen is a bonus */ }
       }
-      return { ok: false, ran: i, failedAt: i, error: e.message, step, steps: results, screen, totalMs: Date.now() - t0 };
+      return { ok: false, ran: i, failedAt: i, error: e.message, code: errorCode(e.message), step, steps: results, screen, totalMs: Date.now() - t0 };
     }
   }
   return { ok: true, ran: steps.length, steps: results, totalMs: Date.now() - t0 };

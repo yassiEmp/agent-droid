@@ -88,3 +88,27 @@ test("human taps stay inside the element and vary; pauses are person-like", () =
   const med = ps.sort((a, b) => a - b)[250];
   assert.ok(med > 350 && med < 900, `median ${med}`);
 });
+
+test("a Like that shows no change is never tapped twice (no accidental unlike)", async () => {
+  const LIKE = H(n({ desc: "Like", b: "[900,1500][1040,1640]" }));
+  const taps = [];
+  const call = async (m, p) => (m === "tap" ? (taps.push(p), { ok: true }) : m === "dump" ? { ok: true, result: LIKE } : { ok: true });
+  const r = await runPlan(call, [{ wait: "Like" }, { tap: "Like" }], { screenOnFail: false });
+  assert.equal(r.ok, true);
+  assert.equal(taps.length, 1);
+  assert.ok(!/retried:/.test(r.steps[1].note || ""));
+});
+
+test("repeat runs an inner plan N times in one call; dwell waits a bounded random time", async () => {
+  const { call, taps } = fakePhone([FEED]);
+  const r = await runPlan(call, [{ repeat: 3, steps: [{ dwell: [10, 20] }, { tap: "Search", verify: false }] }], { screenOnFail: false });
+  assert.equal(r.ok, true, r.error);
+  assert.equal(taps.length, 3);
+  assert.equal(r.steps[0].note, "3x");
+});
+
+test("failed steps carry a machine-readable code", async () => {
+  const { call } = fakePhone([FEED]);
+  const r = await runPlan(call, [{ tap: "Nope" }], { screenOnFail: false });
+  assert.equal(r.code, "NOT_FOUND");
+});

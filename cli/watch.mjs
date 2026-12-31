@@ -112,7 +112,7 @@ export async function comments(serial, { pages = 3, dir, width = 720 } = {}) {
     const m = /Comment number is ([\d,.]*\d[KM]?)/.exec(btn.name || "");
     if (m) count = m[1];
     await tapAt(serial, { cx: btn.cx, cy: btn.cy });
-    await sleep(1800);
+    for (let k = 0; k < 12 && !parseNodes(await dumpXml(serial)).some((n) => n.edit || /Reply|Répondre/.test(n.text + n.desc)); k++) await sleep(150);
   }
   const composer = async () => (parseNodes(await dumpXml(serial)).find((n) => n.edit)?.text ?? null);
   const before = await composer();
@@ -126,7 +126,7 @@ export async function comments(serial, { pages = 3, dir, width = 720 } = {}) {
     const prev = shots[shots.length - 1];
     if (prev && authors.length && authors.join() === prev.authors.join()) break;
     shots.push({ page: p, file, authors });
-    if (p < pages - 1) { await scrollBy(serial, "down", 0.4); await sleep(500); }
+    if (p < pages - 1) { await scrollBy(serial, "down", 0.4); await sleep(250); }
   }
   // Reading must never write: if the comment box changed, say so loudly.
   const after = await composer();

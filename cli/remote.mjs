@@ -126,7 +126,7 @@ export function makeLink(baseUrl, token, { fetchImpl = globalThis.fetch } = {}) 
         const r = await link.call(serial, "dump");
         const xml = typeof r === "string" ? r : r?.xml || "";
         if (xml.includes("<node")) return xml;
-        await new Promise((ok) => setTimeout(ok, 400));
+        await new Promise((ok) => setTimeout(ok, 150));
       }
       const err = new Error("The phone returned an empty screen (locked, off, or mid-transition). Try `wake`, or unlock it.");
       err.code = "UI_ANIMATED";
