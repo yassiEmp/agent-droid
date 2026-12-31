@@ -59,6 +59,7 @@ function parseArgs(argv) {
   let width; // --width: screenshot max width
   let near; // --near: anchor text that picks one of several same-named targets
   let every, dir, pages, outcome, audio = false; // watch/comments/log
+  let human = process.env.AGENT_DROID_HUMAN === "1"; // --human: jittered taps + reading pauses (act/jev)
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--serial") serial = argv[++i];
     else if (argv[i] === "--remote") remote = argv[++i];
@@ -76,12 +77,13 @@ function parseArgs(argv) {
     else if (argv[i] === "--near") near = argv[++i];
     else if (argv[i] === "--every") every = Number(argv[++i]);
     else if (argv[i] === "--audio") audio = true;
+    else if (argv[i] === "--human") human = true;
     else if (argv[i] === "--dir") dir = argv[++i];
     else if (argv[i] === "--pages") pages = Number(argv[++i]);
     else if (argv[i] === "--outcome") outcome = argv[++i];
     else args.push(argv[i]);
   }
-  return { serial, tag, json, then, remote, token, port, host, expect, gone, timeout, width, near, every, dir, pages, outcome, audio, cmd: args[0], rest: args.slice(1) };
+  return { serial, tag, json, then, remote, token, port, host, expect, gone, timeout, width, near, every, dir, pages, outcome, audio, human, cmd: args[0], rest: args.slice(1) };
 }
 
 const MAX_NAME = 60; // keep snapshot lines token-cheap on busy screens
@@ -223,6 +225,9 @@ FLAGS
   --local                Ignore AGENT_DROID_REMOTE for this call.
   --tag <T>              logcat tag for \`logs\` (default ReactNativeJS; '*' = all).
   --json                 Machine-readable output (no human text) — for agents.
+  --human                act/jev: taps land at a slightly different spot inside the
+                         element each time and steps are spaced like a person reading
+                         (0.3-2.6 s). Use it in social apps. Env: AGENT_DROID_HUMAN=1.
   --then                 OFF by default. After an action, re-snapshot and print the
                          new screen's refs. Opt in only when you want the result
                          echoed — it adds a full snapshot to the output.
@@ -581,16 +586,16 @@ async function main() {
       }
       if (opts.near && (step.tap || step.press)) step.near = opts.near;
       if (opts.near && step.expect && step.expect.text != null) step.expect.near = opts.near;
-      const r = await runJev(serial, [step]);
+      const r = await runJev(serial, [step], { human: opts.human });
       printJev(r, json);
       if (!r.ok) process.exitCode = 2;
       break;
     }
     case "jev": {
       const src = !rest[0] || rest[0] === "-" ? readFileSync(0, "utf8") : readFileSync(rest[0], "utf8");
-      let steps = JSON.parse(src);
-      if (!Array.isArray(steps)) steps = steps.steps;
-      const r = await runJev(serial, steps);
+      const plan = JSON.parse(src);
+      const steps = Array.isArray(plan) ? plan : plan.steps;
+      const r = await runJev(serial, steps, { human: opts.human || (!Array.isArray(plan) && !!plan.human) });
       printJev(r, json);
       if (!r.ok) process.exitCode = 2;
       break;
