@@ -127,3 +127,21 @@ test("a caption that merely contains 'like' is still verified (only toggle butto
   const r = await runPlan(call, [{ wait: "I'd like" }, { tap: "I'd like a permis" }, { swipe: "up" }], { screenOnFail: false });
   assert.equal(taps.length, 2);
 });
+
+for (const [start, clears] of [["@sasaa ", false], ["", false], ["old draft text", true]]) {
+  test(`type-into ${clears ? "clears" : "keeps"} a box holding "${start}"`, async () => {
+    const box = (t) => H(n({ cls: "android.widget.EditText", text: t, b: "[0,2000][1000,2100]" }));
+    const calls = [];
+    let text = start;
+    const call = async (m, p) => {
+      calls.push(m);
+      if (m === "dump") return { ok: true, result: box(text) };
+      if (m === "clear") text = "";
+      if (m === "type") text += p.text;
+      return { ok: true };
+    };
+    const r = await runPlan(call, [{ type: "Grave, ça débloque", into: [500, 2050] }], { screenOnFail: false });
+    assert.equal(r.ok, true, r.error);
+    assert.equal(calls.includes("clear"), clears);
+  });
+}

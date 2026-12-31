@@ -419,7 +419,7 @@ export async function runPlan(call, steps, opts = {}) {
           const n = await pointFor(step.tap, step.near);
           // Toggles are never retried, so checking them is pure cost.
           const toggle = step.retry !== true && [n.name, Array.isArray(step.tap) ? "" : step.tap].some((x) => x && String(x).length <= 24 && TOGGLE.test(String(x).trim()));
-          const last = i === steps.length - 1 || /^(open|key|sleep)$/.test(Object.keys(steps[i + 1] || {})[0] || "");
+          const last = i === steps.length - 1 || /^(open|key|sleep|dwell|repeat)$/.test(Object.keys(steps[i + 1] || {})[0] || "");
           const before = verifyTaps && step.verify !== false && !step.expect && !toggle && !last && cache ? screenSig(cache) : null;
           const pt = human ? jitterPoint(n) : { x: n.cx, y: n.cy };
           await rpc("tap", pt);
@@ -444,8 +444,14 @@ export async function runPlan(call, steps, opts = {}) {
           if (step.into != null) {
             const n = await pointFor(step.into, step.near);
             await rpc("tap", human ? jitterPoint(n) : { x: n.cx, y: n.cy });
-            // A reply box can still hold an old draft: start clean unless told not to.
-            if (step.clear !== false) { try { await rpc("clear"); } catch { /* older phones: append */ } }
+            // A reply box can still hold an old draft: start clean unless told
+            // not to. Read it first (this dump also lets focus land): an empty
+            // box or a reply's own "@user " prefix is left alone.
+            if (step.clear !== false) {
+              const box = (await dump()).filter((x) => x.edit).sort((a, b) => Math.hypot(a.cx - n.cx, a.cy - n.cy) - Math.hypot(b.cx - n.cx, b.cy - n.cy))[0];
+              const cur = box ? box.text : "";
+              if (cur && !/^@\S+\s*$/.test(cur)) { try { await rpc("clear"); } catch { /* older phones: append */ } }
+            } else await sleep(200);
           }
           await rpc("type", { text: String(step.type) });
           note = `"${String(step.type).slice(0, 40)}"`;
@@ -515,7 +521,9 @@ export async function runPlan(call, steps, opts = {}) {
           const times = Math.min(Math.max(Number(step.repeat) || 1, 1), 50);
           let okN = 0;
           const errs = [];
+          const cap = Date.now() + Math.min(Number(step.maxMs) || 600000, 600000);
           for (let k = 0; k < times; k++) {
+            if (Date.now() > cap) { errs.push(`stopped after ${k} rounds: 10 min cap`); break; }
             const r = await runPlan(call, step.steps || [], { ...opts, screenOnFail: false });
             if (r.ok) { okN++; continue; }
             errs.push(`#${k + 1}: ${r.error}`);
