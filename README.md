@@ -212,6 +212,18 @@ inside the app ("Turn sound on"): tap it; that's Instagram's own toggle, the
 phone volume stays down. Link 0.2.1+ re-reads the screen fresh on every
 snapshot (older versions could show the first reel's author after swipes).
 
+## Real-run safety: prompts, dead taps, ignored text, human pacing
+
+Learned from weeks of daily posting and community runs on a real phone. All of it is on by default in `act` and `jev`, except `--human`.
+
+- **Blocking prompts:** when a target is missing, Jev first looks for a permission dialog or a "rate / notifications / update" prompt, answers it with the refusing choice ("Don't allow", "Not now", "Ne pas autoriser", "Plus tard"…), then retries. It never answers "Allow", and never acts on a prompt unless the target was missing. Turn off with `"dismiss": false`.
+- **Dead taps:** a tap with no `expect` is checked: if the screen didn't change at all after ~1 s, it's tapped once more and the step says `retried`. Like buttons and account switchers that ignore the first tap stop silently failing. Turn off with `"verifyTaps": false`.
+- **Ignored text:** after `type`, the text must show up on screen. Web and React editors (Medium, some Pinterest boxes) can accept accessibility text without registering it; the step now fails with "typed text did not appear" instead of looking sent. Turn off with `"verifyType": false`.
+- **Locked or dark screen:** an empty screen triggers one `wake` before giving up; if it's still empty the error says SCREEN_LOCKED, which needs a person to unlock.
+- **Human pacing (`--human`, or `"human": true` in a plan, or `AGENT_DROID_HUMAN=1`):** taps land at a slightly different point inside the element every time, and steps are spaced like someone reading (median ~0.55 s, 0.2–2.6 s). Combine with the key-by-key typing social apps already get.
+
+**Habits that pair with this (for agents):** start every write session with a `wait` on the signed-in account's handle, so nothing is liked or posted from the wrong account; open web URLs with the full `https://` (Chrome treats bare domains as a search); batch a whole screen's steps into one `jev` plan instead of snapshot → act → snapshot.
+
 ## Commands
 
 | Command | Purpose |

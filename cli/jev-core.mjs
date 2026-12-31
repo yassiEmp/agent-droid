@@ -256,9 +256,71 @@ function normExpect(step, kind) {
   return typeof e === "string" ? { text: e } : e;
 }
 
+
+// ── Interruptions ────────────────────────────────────────────────────────
+// System and in-app prompts that pop over the screen we meant to act on
+// (runtime permissions, "rate this app", notification opt-ins, update nags).
+// They are the most common reason a target "isn't on screen" in real runs.
+// We only ever answer them with the refusing / postponing choice, and only
+// when the target we wanted is missing — never proactively.
+const DIALOG_PKG = /^(com\.(google\.)?android\.permissioncontroller|com\.android\.packageinstaller|com\.samsung\.android\.permissioncontroller)/;
+const DISMISS = [
+  "don't allow", "don’t allow", "deny", "not now", "no thanks", "no, thanks", "later", "maybe later", "skip", "cancel",
+  "ne pas autoriser", "refuser", "pas maintenant", "plus tard", "non merci", "non, merci", "ignorer", "annuler",
+];
+const DIALOG_HINT = /allow|autoriser|permission|notifications?|contacts|location|localisation|rate|noter|update|mise \u00e0 jour|mettre \u00e0 jour/i;
+
+/** The button that dismisses a blocking prompt, or null. Pure: exported for tests. */
+export function findInterruption(nodes) {
+  const acts = interactive(nodes);
+  const byName = (n) => DISMISS.includes(String(n.name || "").toLowerCase().trim());
+  const sys = acts.find((n) => DIALOG_PKG.test(n.pkg) && byName(n));
+  if (sys) return sys;
+  // In-app prompt: a dismiss button next to a prompt-looking text, on a small screen layer.
+  const hint = nodes.some((n) => DIALOG_HINT.test(n.text || n.desc));
+  if (!hint) return null;
+  return acts.find((n) => byName(n) && !n.edit) || null;
+}
+
+// Screen fingerprint: what a person would notice changed after a tap
+// (texts, descriptions, positions). Same fingerprint = the tap did nothing.
+export function screenSig(nodes) {
+  let s = "";
+  for (const n of nodes) s += `${n.text}|${n.desc}|${n.b.x1},${n.b.y1},${n.b.x2},${n.b.y2};`;
+  return s;
+}
+
+// A person never hits the exact centre twice. Stay well inside the element
+// (at most a quarter of its half-size, capped) so the tap still lands on it.
+export function jitterPoint(n, rand = Math.random) {
+  if (!n.b) return { x: n.cx + Math.round((rand() - 0.5) * 6), y: n.cy + Math.round((rand() - 0.5) * 6) };
+  const rx = Math.min((n.b.x2 - n.b.x1) / 8, 14), ry = Math.min((n.b.y2 - n.b.y1) / 8, 10);
+  return { x: Math.round(n.cx + (rand() * 2 - 1) * rx), y: Math.round(n.cy + (rand() * 2 - 1) * ry) };
+}
+
+// Pause between steps like a person reading the screen: mostly 0.3-0.9 s,
+// sometimes longer. Log-normal, capped.
+export function humanPause(rand = Math.random) {
+  const u = Math.max(rand(), 1e-6), v = rand();
+  const z = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  return Math.round(Math.min(Math.max(Math.exp(6.3 + 0.45 * z), 220), 2600));
+}
+
+const typedProbe = (t) => {
+  // A stable piece of what we typed to look for on screen (fields may
+  // truncate, wrap, or render emoji differently).
+  const plain = String(t).replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\s+/g, " ").trim();
+  return plain.slice(0, 16).trim();
+};
+
 /**
  * Run a plan. `call(method, params, timeoutMs)` must return the phone's reply
  * ({ok, result} or {ok:false, error}) or throw.
+ * Options: human (jittered taps + reading pauses between steps), verifyTaps
+ * (default true: a tap that changed nothing is retried once), verifyType
+ * (default true: typed text must show up, else the step fails instead of a
+ * silent no-op), dismiss (default true: a missing target first clears a
+ * blocking permission/rating prompt).
  * Returns { ok, ran, totalMs, steps:[…], failedAt?, error?, screen? }.
  */
 export async function runPlan(call, steps, opts = {}) {
@@ -269,6 +331,12 @@ export async function runPlan(call, steps, opts = {}) {
     return r && Object.prototype.hasOwnProperty.call(r, "result") ? r.result : r;
   };
   let cache = null; // last dump, reused for a tap right after a check
+  let woke = false;
+  const human = !!opts.human;
+  const verifyTaps = opts.verifyTaps !== false;
+  const verifyType = opts.verifyType !== false;
+  const dismiss = opts.dismiss !== false;
+  const dismissed = [];
   const dump = async () => {
     for (let i = 0; i < 4; i++) {
       const r = await rpc("dump");
@@ -278,8 +346,9 @@ export async function runPlan(call, steps, opts = {}) {
         return cache;
       }
       await sleep(150);
+      if (i === 1 && !woke) { woke = true; try { await rpc("wake"); await sleep(400); } catch { /* best effort */ } }
     }
-    throw new Error("empty screen (locked, off, or mid-transition)");
+    throw new Error("empty screen (locked, off, or mid-transition) — SCREEN_LOCKED if it persists after wake: a person must unlock it");
   };
   const fresh = async () => cache || (await dump());
   const pointFor = async (target, near) => {
@@ -287,6 +356,14 @@ export async function runPlan(call, steps, opts = {}) {
     const nodes = await fresh();
     let n = findTarget(nodes, target, near);
     if (!n && cache) n = findTarget(await dump(), target, near); // cache was stale
+    for (let k = 0; !n && dismiss && k < 2; k++) {
+      const d = findInterruption(cache || (await dump()));
+      if (!d) break;
+      await rpc("tap", { x: d.cx, y: d.cy });
+      dismissed.push(d.name);
+      await sleep(500);
+      n = findTarget(await dump(), target, near);
+    }
     if (!n) throw new Error(near ? `nothing matching "${target}" near "${near}"` : `nothing on screen matches "${target}"`);
     return n;
   };
@@ -321,8 +398,16 @@ export async function runPlan(call, steps, opts = {}) {
       switch (kind) {
         case "tap": {
           const n = await pointFor(step.tap, step.near);
-          await rpc("tap", { x: n.cx, y: n.cy });
-          note = n.name ? `"${n.name}" (${n.cx},${n.cy})` : `(${n.cx},${n.cy})`;
+          const before = verifyTaps && !step.expect && cache ? screenSig(cache) : null;
+          const pt = human ? jitterPoint(n) : { x: n.cx, y: n.cy };
+          await rpc("tap", pt);
+          note = n.name ? `"${n.name}" (${pt.x},${pt.y})` : `(${pt.x},${pt.y})`;
+          if (before != null) {
+            // Did anything happen? Look twice (animations, slow apps) before retrying once.
+            let same = true;
+            for (let k = 0; k < 2 && same; k++) { await sleep(k ? 600 : 350); same = screenSig(await dump()) === before; }
+            if (same) { await rpc("tap", { x: n.cx, y: n.cy }); note += " (retried: first tap changed nothing)"; }
+          }
           break;
         }
         case "press": {
@@ -339,6 +424,18 @@ export async function runPlan(call, steps, opts = {}) {
           }
           await rpc("type", { text: String(step.type) });
           note = `"${String(step.type).slice(0, 40)}"`;
+          const probe = verifyType && !step.expect ? typedProbe(step.type) : "";
+          if (probe.length >= 3) {
+            // Some fields (React/web editors) show nothing or ignore
+            // accessibility text: fail here, not later as a "sent" that never was.
+            let seen = false;
+            for (let k = 0; k < 3 && !seen; k++) {
+              if (k) await sleep(300);
+              const nodes = await dump();
+              seen = nodes.some((x) => !x.password && x.text && x.text.replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\s+/g, " ").includes(probe)) || nodes.some((x) => x.password);
+            }
+            if (!seen) throw new Error(`typed text did not appear in the field ("${probe}…"); this field ignores accessibility input — try tapping it first, or another input path`);
+          }
           break;
         }
         case "key":
@@ -386,7 +483,9 @@ export async function runPlan(call, steps, opts = {}) {
       if (kind !== "wait" && kind !== "gone" && kind !== "scrollTo") cache = null; // the screen may have changed
       const exp = normExpect(step, kind);
       if (exp) await check(exp);
+      if (dismissed.length) note = `${note ? note + " " : ""}(dismissed prompt: ${dismissed.splice(0).join(", ")})`;
       results.push({ i, do: kind, ok: true, ms: Date.now() - s0, ...(note ? { note } : {}) });
+      if (human && i < steps.length - 1 && kind !== "sleep") await sleep(humanPause());
     } catch (e) {
       results.push({ i, do: kind, ok: false, ms: Date.now() - s0, error: e.message });
       let screen = null;
